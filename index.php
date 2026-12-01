@@ -169,42 +169,264 @@ if ($page === 'daftar') {
     <meta charset="UTF-8">
     <title>CRUD Pendaftaran & Pembayaran - Korpus Institute 2026</title>
     <style>
-        body { font-family: Arial, sans-serif; margin: 25px; background: #f4f7fb; color: #222; }
-        h2 { color: #034caa; }
-        .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 20px; }
-        input, select, button { padding: 8px 12px; margin: 5px 0; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
-        button { background: #034caa; color: #fff; border: none; cursor: pointer; font-weight: bold; }
-        button:hover { background: #02367a; }
-        table { width: 100%; border-collapse: collapse; background: #fff; }
-        th, td { padding: 10px; border: 1px solid #ddd; text-align: left; font-size: 14px; }
-        th { background: #034caa; color: #fff; }
-        .badge-lunas { background: #d4edda; color: #155724; padding: 4px 8px; border-radius: 4px; font-weight: bold; display: inline-block; }
-        .badge-belum { background: #f8d7da; color: #721c24; padding: 4px 8px; border-radius: 4px; font-weight: bold; display: inline-block; }
-        .btn-aksi { text-decoration: none; padding: 6px 10px; border-radius: 4px; font-size: 12px; color: #fff; border: none; cursor: pointer; display: inline-block; margin-right: 3px; font-weight: bold; }
-        .btn-edit { background: #f0ad4e; color: #222; }
-        .btn-lunas { background: #28a745; }
-        .btn-hapus { background: #dc3545; }
-        
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            margin: 0 auto;
+            padding: 32px 24px;
+            max-width: 1140px;
+            background: #EAF4FB;
+            color: #04428C;
+        }
+        h2 {
+            color: #04428C;
+            font-size: 24px;
+            font-weight: 700;
+            margin: 0 0 22px 0;
+            letter-spacing: -0.3px;
+        }
+        h3 {
+            color: #04428C;
+            margin: 0 0 18px 0;
+            font-size: 18px;
+            font-weight: 700;
+        }
+
+        /* Neumorphic Card (60% #EAF4FB) */
+        .card {
+            background: #EAF4FB;
+            padding: 26px;
+            border-radius: 20px;
+            box-shadow: 9px 9px 18px #c5d6e4, -9px -9px 18px #ffffff;
+            margin-bottom: 24px;
+        }
+
+        /* Form & Inputs (Recessed Neumorphism) */
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 14px;
+            align-items: center;
+        }
+        input, select {
+            padding: 12px 15px;
+            border: none;
+            border-radius: 12px;
+            font-size: 14px;
+            background: #EAF4FB;
+            color: #04428C;
+            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff;
+            transition: box-shadow 0.2s ease;
+            width: 100%;
+        }
+        input::placeholder { color: rgba(4, 66, 140, 0.55); }
+        input:focus, select:focus {
+            outline: none;
+            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff, 0 0 0 2px #04428C;
+        }
+
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            background: #04428C;
+            color: #EAF4FB;
+            box-shadow: 5px 5px 10px #c5d6e4, -5px -5px 10px #ffffff;
+            transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+        }
+        button:hover {
+            background: #0550a8;
+            transform: translateY(-1px);
+        }
+        button:active {
+            transform: translateY(0);
+            box-shadow: inset 3px 3px 6px #022a5c, inset -3px -3px 6px #065abc;
+        }
+
+        /* Table */
+        .table-wrap { overflow-x: auto; border-radius: 14px; }
+        table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            background: #EAF4FB;
+        }
+        th, td {
+            padding: 13px 12px;
+            text-align: left;
+            font-size: 14px;
+            border-bottom: 1px solid rgba(4, 66, 140, 0.12);
+        }
+        th {
+            background: #04428C;
+            color: #EAF4FB;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        th:first-child { border-top-left-radius: 12px; }
+        th:last-child { border-top-right-radius: 12px; }
+        tbody tr:hover { background: rgba(4, 66, 140, 0.04); }
+        td small { color: rgba(4, 66, 140, 0.72); }
+
+        /* Badges (30% #04428C & 10% #E33B3B) */
+        .badge-lunas {
+            background: #EAF4FB;
+            color: #04428C;
+            padding: 5px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            display: inline-block;
+            box-shadow: inset 2px 2px 5px #c5d6e4, inset -2px -2px 5px #ffffff;
+            border: 1px solid rgba(4, 66, 140, 0.2);
+        }
+        .badge-belum {
+            background: #EAF4FB;
+            color: #E33B3B;
+            padding: 5px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            display: inline-block;
+            box-shadow: inset 2px 2px 5px #c5d6e4, inset -2px -2px 5px #ffffff;
+            border: 1px solid rgba(227, 59, 59, 0.3);
+        }
+
+        /* Action Buttons */
+        .btn-aksi {
+            text-decoration: none;
+            padding: 7px 12px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 700;
+            border: none;
+            cursor: pointer;
+            display: inline-block;
+            margin: 2px 4px 2px 0;
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn-edit {
+            background: #EAF4FB;
+            color: #04428C;
+            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+        }
+        .btn-edit:hover { background: #dfeef9; transform: translateY(-1px); }
+        .btn-lunas {
+            background: #04428C;
+            color: #EAF4FB;
+            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+        }
+        .btn-lunas:hover { background: #0550a8; transform: translateY(-1px); }
+        .btn-hapus {
+            background: #E33B3B;
+            color: #EAF4FB;
+            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+        }
+        .btn-hapus:hover { background: #c92e2e; transform: translateY(-1px); }
+
         /* Styling Navigasi */
-        .nav-bar { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #dce3ee; padding-bottom: 12px; }
-        .nav-link { text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 14px; font-weight: bold; color: #034caa; background: #fff; border: 1px solid #cdd8e8; transition: background 0.15s, color 0.15s; }
-        .nav-link:hover { background: #e8f0fc; }
-        .nav-link.active { background: #034caa; color: #fff; border-color: #034caa; }
+        .nav-bar {
+            display: inline-flex;
+            gap: 12px;
+            margin-bottom: 24px;
+            padding: 8px;
+            border-radius: 16px;
+            background: #EAF4FB;
+            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff;
+        }
+        .nav-link {
+            text-decoration: none;
+            padding: 10px 20px;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 700;
+            color: #04428C;
+            background: #EAF4FB;
+            box-shadow: 4px 4px 8px #c5d6e4, -4px -4px 8px #ffffff;
+            transition: all 0.2s ease;
+        }
+        .nav-link:hover { color: #0550a8; transform: translateY(-1px); }
+        .nav-link.active {
+            background: #04428C;
+            color: #EAF4FB;
+            box-shadow: inset 3px 3px 6px #022a5c, inset -3px -3px 6px #065abc;
+            transform: none;
+        }
 
         /* Styling Kotak Notifikasi */
-        .alert-sukses { background: #d4edda; color: #155724; padding: 12px 16px; border-radius: 6px; margin-bottom: 15px; border: 1px solid #c3e6cb; display: flex; justify-content: space-between; align-items: center; }
-        .alert-error { background: #f8d7da; color: #721c24; padding: 12px 16px; border-radius: 6px; margin-bottom: 15px; border: 1px solid #f5c6cb; }
-        .close-alert { background: none; border: none; color: inherit; font-size: 18px; font-weight: bold; cursor: pointer; padding: 0 4px; margin: 0; }
-        .close-alert:hover { background: none; opacity: 0.7; }
+        .alert-sukses {
+            background: #EAF4FB;
+            color: #04428C;
+            padding: 14px 18px;
+            border-radius: 14px;
+            margin-bottom: 20px;
+            border-left: 5px solid #04428C;
+            box-shadow: 6px 6px 12px #c5d6e4, -6px -6px 12px #ffffff;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .alert-error {
+            background: #EAF4FB;
+            color: #E33B3B;
+            padding: 14px 18px;
+            border-radius: 14px;
+            margin-bottom: 20px;
+            border-left: 5px solid #E33B3B;
+            box-shadow: 6px 6px 12px #c5d6e4, -6px -6px 12px #ffffff;
+        }
+        .close-alert {
+            background: none;
+            box-shadow: none;
+            border: none;
+            color: inherit;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            padding: 0 6px;
+            margin: 0;
+        }
+        .close-alert:hover { background: none; opacity: 0.7; transform: none; }
 
         /* Styling Modal Pop-up Edit */
-        .modal { display: none; position: fixed; z-index: 999; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); }
-        .modal-content { background-color: #fff; margin: 8% auto; padding: 22px; border-radius: 8px; width: 90%; max-width: 420px; box-shadow: 0 4px 12px rgba(0,0,0,0.2); }
-        .modal-content h3 { margin-top: 0; color: #034caa; }
-        .modal-content label { display: block; font-size: 13px; font-weight: bold; margin-top: 8px; }
-        .modal-content input, .modal-content select { width: 100%; box-sizing: border-box; }
-        .modal-footer { margin-top: 16px; text-align: right; }
-        .btn-batal { background: #6c757d; margin-right: 6px; }
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 999;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(4, 66, 140, 0.35);
+            backdrop-filter: blur(3px);
+        }
+        .modal-content {
+            background-color: #EAF4FB;
+            margin: 6% auto;
+            padding: 26px;
+            border-radius: 20px;
+            width: 90%;
+            max-width: 440px;
+            box-shadow: 12px 12px 24px rgba(4, 66, 140, 0.25), -8px -8px 20px rgba(255, 255, 255, 0.85);
+        }
+        .modal-content h3 { margin-top: 0; color: #04428C; }
+        .modal-content label {
+            display: block;
+            font-size: 13px;
+            font-weight: 700;
+            margin: 12px 0 6px;
+            color: #04428C;
+        }
+        .modal-footer { margin-top: 20px; text-align: right; display: flex; justify-content: flex-end; gap: 10px; }
+        .btn-batal {
+            background: #EAF4FB;
+            color: #E33B3B;
+            box-shadow: 4px 4px 8px #c5d6e4, -4px -4px 8px #ffffff;
+        }
+        .btn-batal:hover { background: #dfeef9; }
     </style>
 </head>
 <body>
@@ -231,7 +453,7 @@ if ($page === 'daftar') {
 <!-- FORM CREATE -->
 <div class="card">
     <h3>Form Registrasi Peserta Baru</h3>
-    <form method="POST" action="index.php">
+    <form method="POST" action="index.php" class="form-grid">
         <input type="text" name="nama" placeholder="Nama Lengkap" required>
         <input type="text" name="nim" placeholder="NIM (maks 11 karakter)" maxlength="11" required>
         <input type="email" name="email" placeholder="Email" required>
@@ -251,6 +473,7 @@ if ($page === 'daftar') {
 <!-- TABEL READ, UPDATE, DELETE -->
 <div class="card">
     <h3>Daftar Peserta & Status Pembayaran Komitmen</h3>
+    <div class="table-wrap">
     <table>
         <thead>
             <tr>
@@ -307,6 +530,7 @@ if ($page === 'daftar') {
             <?php endwhile; ?>
         </tbody>
     </table>
+    </div>
 </div>
 
 <!-- MODAL POP-UP EDIT DATA PESERTA & DIVISI -->
