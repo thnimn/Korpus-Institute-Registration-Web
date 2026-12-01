@@ -1,7 +1,19 @@
 <?php
+session_start();
+
+if (!isset($_SESSION['user_id'], $_SESSION['role']) || !in_array($_SESSION['role'], ['admin', 'peserta'], true)) {
+    header("Location: login.php");
+    exit;
+}
+
 include 'db.php';
 
-$page = (isset($_GET['page']) && $_GET['page'] === 'daftar') ? 'daftar' : 'tambah';
+$is_admin = ($_SESSION['role'] === 'admin');
+$page     = ($is_admin && isset($_GET['page']) && $_GET['page'] === 'daftar') ? 'daftar' : 'tambah';
+
+if (!$is_admin && isset($_GET['page']) && $_GET['page'] === 'daftar') {
+    $error = "Akses ditolak: hanya admin yang dapat melihat daftar pendaftar.";
+}
 
 // --- 1. CREATE: Tambah Peserta + Pendaftaran + Tagihan Pembayaran ---
 if (isset($_POST['tambah'])) {
@@ -45,79 +57,91 @@ if (isset($_POST['tambah'])) {
     }
 }
 
-// --- 2A. UPDATE DATA PESERTA & DIVISI ---
+// --- 2A. UPDATE DATA PESERTA & DIVISI (Khusus Admin) ---
 if (isset($_POST['update_peserta'])) {
-    $peserta_id     = (int) $_POST['peserta_id'];
-    $pendaftaran_id = (int) $_POST['pendaftaran_id'];
-    $nama           = $_POST['nama'];
-    $nim            = $_POST['nim'];
-    $email          = $_POST['email'];
-    $no_hp          = !empty($_POST['no_hp']) ? $_POST['no_hp'] : null;
-    $divisi_id      = (int) $_POST['divisi_id'];
-
-    pg_query($conn, "BEGIN");
-    try {
-        $u1 = pg_query_params(
-            $conn,
-            "UPDATE Peserta SET Nama_Peserta = $1, NIM = $2, Email = $3, No_HP = $4 WHERE Peserta_ID = $5",
-            [$nama, $nim, $email, $no_hp, $peserta_id]
-        );
-        if (!$u1) throw new Exception(pg_last_error($conn));
-
-        $u2 = pg_query_params(
-            $conn,
-            "UPDATE Pendaftaran SET Divisi_ID = $1 WHERE Pendaftaran_ID = $2",
-            [$divisi_id, $pendaftaran_id]
-        );
-        if (!$u2) throw new Exception(pg_last_error($conn));
-
-        pg_query($conn, "COMMIT");
-        header("Location: index.php?page=daftar&pesan=berhasil_edit");
-        exit;
-    } catch (Exception $e) {
-        pg_query($conn, "ROLLBACK");
-        $error = "Gagal memperbarui data: " . $e->getMessage();
-    }
-}
-
-// --- 2B. UPDATE PELUNASAN PEMBAYARAN ---
-if (isset($_GET['lunasi'])) {
-    $pembayaran_id = (int) $_GET['lunasi'];
-    $tgl_sekarang  = date('Y-m-d');
-
-    $u_lunas = pg_query_params(
-        $conn,
-        "UPDATE Pembayaran SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = $1 WHERE Pembayaran_ID = $2",
-        [$tgl_sekarang, $pembayaran_id]
-    );
-    if ($u_lunas) {
-        header("Location: index.php?page=daftar&pesan=berhasil_lunas");
-        exit;
+    if (!$is_admin) {
+        $error = "Akses ditolak: hanya admin yang dapat mengubah data pendaftar.";
     } else {
-        $error = "Gagal memproses pelunasan: " . pg_last_error($conn);
+        $peserta_id     = (int) $_POST['peserta_id'];
+        $pendaftaran_id = (int) $_POST['pendaftaran_id'];
+        $nama           = $_POST['nama'];
+        $nim            = $_POST['nim'];
+        $email          = $_POST['email'];
+        $no_hp          = !empty($_POST['no_hp']) ? $_POST['no_hp'] : null;
+        $divisi_id      = (int) $_POST['divisi_id'];
+
+        pg_query($conn, "BEGIN");
+        try {
+            $u1 = pg_query_params(
+                $conn,
+                "UPDATE Peserta SET Nama_Peserta = $1, NIM = $2, Email = $3, No_HP = $4 WHERE Peserta_ID = $5",
+                [$nama, $nim, $email, $no_hp, $peserta_id]
+            );
+            if (!$u1) throw new Exception(pg_last_error($conn));
+
+            $u2 = pg_query_params(
+                $conn,
+                "UPDATE Pendaftaran SET Divisi_ID = $1 WHERE Pendaftaran_ID = $2",
+                [$divisi_id, $pendaftaran_id]
+            );
+            if (!$u2) throw new Exception(pg_last_error($conn));
+
+            pg_query($conn, "COMMIT");
+            header("Location: index.php?page=daftar&pesan=berhasil_edit");
+            exit;
+        } catch (Exception $e) {
+            pg_query($conn, "ROLLBACK");
+            $error = "Gagal memperbarui data: " . $e->getMessage();
+        }
     }
 }
 
-// --- 3. DELETE: Hapus Data Pendaftaran ---
-if (isset($_GET['hapus'])) {
-    $peserta_id = (int) $_GET['hapus'];
+// --- 2B. UPDATE PELUNASAN PEMBAYARAN (Khusus Admin) ---
+if (isset($_GET['lunasi'])) {
+    if (!$is_admin) {
+        $error = "Akses ditolak: hanya admin yang dapat memproses pelunasan.";
+    } else {
+        $pembayaran_id = (int) $_GET['lunasi'];
+        $tgl_sekarang  = date('Y-m-d');
 
-    pg_query($conn, "BEGIN");
-    try {
-        $res = pg_query_params($conn, "SELECT Pendaftaran_ID FROM Pendaftaran WHERE Peserta_ID = $1", [$peserta_id]);
-        if ($row = pg_fetch_assoc($res)) {
-            $pendaftaran_id = $row['pendaftaran_id'];
-            pg_query_params($conn, "DELETE FROM Pembayaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
-            pg_query_params($conn, "DELETE FROM Pendaftaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
+        $u_lunas = pg_query_params(
+            $conn,
+            "UPDATE Pembayaran SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = $1 WHERE Pembayaran_ID = $2",
+            [$tgl_sekarang, $pembayaran_id]
+        );
+        if ($u_lunas) {
+            header("Location: index.php?page=daftar&pesan=berhasil_lunas");
+            exit;
+        } else {
+            $error = "Gagal memproses pelunasan: " . pg_last_error($conn);
         }
-        pg_query_params($conn, "DELETE FROM Peserta WHERE Peserta_ID = $1", [$peserta_id]);
+    }
+}
 
-        pg_query($conn, "COMMIT");
-        header("Location: index.php?page=daftar&pesan=berhasil_hapus");
-        exit;
-    } catch (Exception $e) {
-        pg_query($conn, "ROLLBACK");
-        $error = "Gagal menghapus data: " . $e->getMessage();
+// --- 3. DELETE: Hapus Data Pendaftaran (Khusus Admin) ---
+if (isset($_GET['hapus'])) {
+    if (!$is_admin) {
+        $error = "Akses ditolak: hanya admin yang dapat menghapus data pendaftar.";
+    } else {
+        $peserta_id = (int) $_GET['hapus'];
+
+        pg_query($conn, "BEGIN");
+        try {
+            $res = pg_query_params($conn, "SELECT Pendaftaran_ID FROM Pendaftaran WHERE Peserta_ID = $1", [$peserta_id]);
+            if ($row = pg_fetch_assoc($res)) {
+                $pendaftaran_id = $row['pendaftaran_id'];
+                pg_query_params($conn, "DELETE FROM Pembayaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
+                pg_query_params($conn, "DELETE FROM Pendaftaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
+            }
+            pg_query_params($conn, "DELETE FROM Peserta WHERE Peserta_ID = $1", [$peserta_id]);
+
+            pg_query($conn, "COMMIT");
+            header("Location: index.php?page=daftar&pesan=berhasil_hapus");
+            exit;
+        } catch (Exception $e) {
+            pg_query($conn, "ROLLBACK");
+            $error = "Gagal menghapus data: " . $e->getMessage();
+        }
     }
 }
 
@@ -147,8 +171,30 @@ while ($d = pg_fetch_assoc($res_divisi)) {
     $daftar_divisi[] = $d;
 }
 
+$filter_nim    = trim($_GET['filter_nim'] ?? '');
+$filter_divisi = isset($_GET['filter_divisi']) && $_GET['filter_divisi'] !== '' ? (int) $_GET['filter_divisi'] : 0;
+$filter_status = $_GET['filter_status'] ?? '';
+
 $data_pendaftar = null;
-if ($page === 'daftar') {
+if ($is_admin && $page === 'daftar') {
+    $where  = [];
+    $params = [];
+
+    if ($filter_nim !== '') {
+        $params[] = '%' . $filter_nim . '%';
+        $where[]  = "p.NIM ILIKE $" . count($params);
+    }
+    if ($filter_divisi > 0) {
+        $params[] = $filter_divisi;
+        $where[]  = "pd.Divisi_ID = $" . count($params);
+    }
+    if ($filter_status === 'Lunas' || $filter_status === 'Belum lunas') {
+        $params[] = $filter_status;
+        $where[]  = "pb.Status_Pembayaran = $" . count($params);
+    }
+
+    $where_sql = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
+
     $query_read = "SELECT 
                     p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP,
                     pd.Pendaftaran_ID, pd.Divisi_ID, pd.Tanggal_Daftar,
@@ -158,8 +204,11 @@ if ($page === 'daftar') {
                    JOIN Pendaftaran pd ON p.Peserta_ID = pd.Peserta_ID
                    JOIN Divisi d ON pd.Divisi_ID = d.Divisi_ID
                    JOIN Pembayaran pb ON pd.Pendaftaran_ID = pb.Pendaftaran_ID
+                   $where_sql
                    ORDER BY p.Peserta_ID DESC";
-    $data_pendaftar = pg_query($conn, $query_read);
+    $data_pendaftar = !empty($params)
+        ? pg_query_params($conn, $query_read, $params)
+        : pg_query($conn, $query_read);
 }
 ?>
 
@@ -168,36 +217,157 @@ if ($page === 'daftar') {
 <head>
     <meta charset="UTF-8">
     <title>CRUD Pendaftaran & Pembayaran - Korpus Institute 2026</title>
+    <script>
+        (function() {
+            if (localStorage.getItem('korpus_theme') === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
     <style>
+        :root {
+            --bg: #EAF4FB;
+            --text: #04428C;
+            --text-muted: rgba(4, 66, 140, 0.72);
+            --placeholder: rgba(4, 66, 140, 0.55);
+            --primary: #04428C;
+            --primary-hover: #0550a8;
+            --primary-text: #EAF4FB;
+            --danger: #E33B3B;
+            --danger-hover: #c92e2e;
+            --shadow-dark: #c5d6e4;
+            --shadow-light: #ffffff;
+            --primary-shadow-dark: #022a5c;
+            --primary-shadow-light: #065abc;
+            --border-subtle: rgba(4, 66, 140, 0.12);
+            --badge-lunas-border: rgba(4, 66, 140, 0.2);
+            --badge-belum-border: rgba(227, 59, 59, 0.3);
+            --row-hover: rgba(4, 66, 140, 0.04);
+            --surface-hover: #dfeef9;
+            --modal-backdrop: rgba(4, 66, 140, 0.35);
+            --modal-shadow-dark: rgba(4, 66, 140, 0.25);
+            --modal-shadow-light: rgba(255, 255, 255, 0.85);
+        }
+
+        [data-theme="dark"] {
+            --bg: #111d2e;
+            --text: #EAF4FB;
+            --text-muted: rgba(234, 244, 251, 0.72);
+            --placeholder: rgba(234, 244, 251, 0.45);
+            --primary: #2d6cdf;
+            --primary-hover: #3f7ef0;
+            --primary-text: #EAF4FB;
+            --danger: #E33B3B;
+            --danger-hover: #f05252;
+            --shadow-dark: #08101b;
+            --shadow-light: #1b2c45;
+            --primary-shadow-dark: #19428f;
+            --primary-shadow-light: #4185ff;
+            --border-subtle: rgba(234, 244, 251, 0.1);
+            --badge-lunas-border: rgba(63, 126, 240, 0.4);
+            --badge-belum-border: rgba(227, 59, 59, 0.45);
+            --row-hover: rgba(234, 244, 251, 0.05);
+            --surface-hover: #17273d;
+            --modal-backdrop: rgba(5, 10, 18, 0.65);
+            --modal-shadow-dark: rgba(5, 10, 18, 0.7);
+            --modal-shadow-light: rgba(34, 56, 86, 0.5);
+        }
+
         * { box-sizing: border-box; }
         body {
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
             margin: 0 auto;
             padding: 32px 24px;
             max-width: 1140px;
-            background: #EAF4FB;
-            color: #04428C;
+            background: var(--bg);
+            color: var(--text);
+            transition: background 0.25s ease, color 0.25s ease;
+        }
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+            margin-bottom: 22px;
         }
         h2 {
-            color: #04428C;
+            color: var(--text);
             font-size: 24px;
             font-weight: 700;
-            margin: 0 0 22px 0;
+            margin: 0;
             letter-spacing: -0.3px;
         }
         h3 {
-            color: #04428C;
+            color: var(--text);
             margin: 0 0 18px 0;
             font-size: 18px;
             font-weight: 700;
         }
 
-        /* Neumorphic Card (60% #EAF4FB) */
+        .theme-toggle {
+            background: var(--bg);
+            color: var(--text);
+            padding: 10px 16px;
+            border-radius: 14px;
+            font-size: 13px;
+            font-weight: 700;
+            box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
+        }
+        .theme-toggle:hover {
+            background: var(--surface-hover);
+        }
+        .theme-toggle:active {
+            box-shadow: inset 3px 3px 6px var(--shadow-dark), inset -3px -3px 6px var(--shadow-light);
+        }
+        .top-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .user-badge {
+            background: var(--bg);
+            color: var(--text);
+            padding: 9px 14px;
+            border-radius: 14px;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: inset 3px 3px 6px var(--shadow-dark), inset -3px -3px 6px var(--shadow-light);
+        }
+        .user-role {
+            display: inline-block;
+            margin-left: 6px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            background: var(--primary);
+            color: var(--primary-text);
+        }
+        .btn-logout {
+            text-decoration: none;
+            background: var(--danger);
+            color: #EAF4FB;
+            padding: 10px 16px;
+            border-radius: 14px;
+            font-size: 13px;
+            font-weight: 700;
+            box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
+            transition: transform 0.15s ease, background 0.15s ease;
+        }
+        .btn-logout:hover {
+            background: var(--danger-hover);
+            transform: translateY(-1px);
+        }
+
+        /* Neumorphic Card */
         .card {
-            background: #EAF4FB;
+            background: var(--bg);
             padding: 26px;
             border-radius: 20px;
-            box-shadow: 9px 9px 18px #c5d6e4, -9px -9px 18px #ffffff;
+            box-shadow: 9px 9px 18px var(--shadow-dark), -9px -9px 18px var(--shadow-light);
             margin-bottom: 24px;
         }
 
@@ -208,21 +378,40 @@ if ($page === 'daftar') {
             gap: 14px;
             align-items: center;
         }
+        .filter-bar {
+            display: grid;
+            grid-template-columns: 1.3fr 1.2fr 1fr auto;
+            gap: 12px;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .filter-actions {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        @media (max-width: 760px) {
+            .filter-bar { grid-template-columns: 1fr; }
+        }
         input, select {
             padding: 12px 15px;
             border: none;
             border-radius: 12px;
             font-size: 14px;
-            background: #EAF4FB;
-            color: #04428C;
-            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff;
+            background: var(--bg);
+            color: var(--text);
+            box-shadow: inset 4px 4px 8px var(--shadow-dark), inset -4px -4px 8px var(--shadow-light);
             transition: box-shadow 0.2s ease;
             width: 100%;
         }
-        input::placeholder { color: rgba(4, 66, 140, 0.55); }
+        input::placeholder { color: var(--placeholder); }
         input:focus, select:focus {
             outline: none;
-            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff, 0 0 0 2px #04428C;
+            box-shadow: inset 4px 4px 8px var(--shadow-dark), inset -4px -4px 8px var(--shadow-light), 0 0 0 2px var(--primary);
+        }
+        select option {
+            background: var(--bg);
+            color: var(--text);
         }
 
         button {
@@ -232,18 +421,35 @@ if ($page === 'daftar') {
             font-size: 14px;
             font-weight: 700;
             cursor: pointer;
-            background: #04428C;
-            color: #EAF4FB;
-            box-shadow: 5px 5px 10px #c5d6e4, -5px -5px 10px #ffffff;
+            background: var(--primary);
+            color: var(--primary-text);
+            box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
             transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
         }
         button:hover {
-            background: #0550a8;
+            background: var(--primary-hover);
             transform: translateY(-1px);
         }
         button:active {
             transform: translateY(0);
-            box-shadow: inset 3px 3px 6px #022a5c, inset -3px -3px 6px #065abc;
+            box-shadow: inset 3px 3px 6px var(--primary-shadow-dark), inset -3px -3px 6px var(--primary-shadow-light);
+        }
+
+        .btn-reset {
+            text-decoration: none;
+            padding: 12px 16px;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 700;
+            background: var(--bg);
+            color: var(--danger);
+            box-shadow: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
+            transition: transform 0.15s ease, background 0.15s ease;
+            white-space: nowrap;
+        }
+        .btn-reset:hover {
+            background: var(--surface-hover);
+            transform: translateY(-1px);
         }
 
         /* Table */
@@ -252,47 +458,53 @@ if ($page === 'daftar') {
             width: 100%;
             border-collapse: separate;
             border-spacing: 0;
-            background: #EAF4FB;
+            background: var(--bg);
         }
         th, td {
             padding: 13px 12px;
             text-align: left;
             font-size: 14px;
-            border-bottom: 1px solid rgba(4, 66, 140, 0.12);
+            border-bottom: 1px solid var(--border-subtle);
         }
         th {
-            background: #04428C;
-            color: #EAF4FB;
+            background: var(--primary);
+            color: var(--primary-text);
             font-weight: 600;
             white-space: nowrap;
         }
         th:first-child { border-top-left-radius: 12px; }
         th:last-child { border-top-right-radius: 12px; }
-        tbody tr:hover { background: rgba(4, 66, 140, 0.04); }
-        td small { color: rgba(4, 66, 140, 0.72); }
+        tbody tr:hover { background: var(--row-hover); }
+        td small { color: var(--text-muted); }
+        .empty-row {
+            text-align: center;
+            padding: 26px 12px;
+            color: var(--text-muted);
+            font-style: italic;
+        }
 
-        /* Badges (30% #04428C & 10% #E33B3B) */
+        /* Badges */
         .badge-lunas {
-            background: #EAF4FB;
-            color: #04428C;
+            background: var(--bg);
+            color: var(--primary);
             padding: 5px 11px;
             border-radius: 20px;
             font-size: 12px;
             font-weight: 700;
             display: inline-block;
-            box-shadow: inset 2px 2px 5px #c5d6e4, inset -2px -2px 5px #ffffff;
-            border: 1px solid rgba(4, 66, 140, 0.2);
+            box-shadow: inset 2px 2px 5px var(--shadow-dark), inset -2px -2px 5px var(--shadow-light);
+            border: 1px solid var(--badge-lunas-border);
         }
         .badge-belum {
-            background: #EAF4FB;
-            color: #E33B3B;
+            background: var(--bg);
+            color: var(--danger);
             padding: 5px 11px;
             border-radius: 20px;
             font-size: 12px;
             font-weight: 700;
             display: inline-block;
-            box-shadow: inset 2px 2px 5px #c5d6e4, inset -2px -2px 5px #ffffff;
-            border: 1px solid rgba(227, 59, 59, 0.3);
+            box-shadow: inset 2px 2px 5px var(--shadow-dark), inset -2px -2px 5px var(--shadow-light);
+            border: 1px solid var(--badge-belum-border);
         }
 
         /* Action Buttons */
@@ -309,23 +521,23 @@ if ($page === 'daftar') {
             transition: transform 0.15s ease, box-shadow 0.15s ease;
         }
         .btn-edit {
-            background: #EAF4FB;
-            color: #04428C;
-            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+            background: var(--bg);
+            color: var(--text);
+            box-shadow: 3px 3px 6px var(--shadow-dark), -3px -3px 6px var(--shadow-light);
         }
-        .btn-edit:hover { background: #dfeef9; transform: translateY(-1px); }
+        .btn-edit:hover { background: var(--surface-hover); transform: translateY(-1px); }
         .btn-lunas {
-            background: #04428C;
-            color: #EAF4FB;
-            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+            background: var(--primary);
+            color: var(--primary-text);
+            box-shadow: 3px 3px 6px var(--shadow-dark), -3px -3px 6px var(--shadow-light);
         }
-        .btn-lunas:hover { background: #0550a8; transform: translateY(-1px); }
+        .btn-lunas:hover { background: var(--primary-hover); transform: translateY(-1px); }
         .btn-hapus {
-            background: #E33B3B;
+            background: var(--danger);
             color: #EAF4FB;
-            box-shadow: 3px 3px 6px #c5d6e4, -3px -3px 6px #ffffff;
+            box-shadow: 3px 3px 6px var(--shadow-dark), -3px -3px 6px var(--shadow-light);
         }
-        .btn-hapus:hover { background: #c92e2e; transform: translateY(-1px); }
+        .btn-hapus:hover { background: var(--danger-hover); transform: translateY(-1px); }
 
         /* Styling Navigasi */
         .nav-bar {
@@ -334,8 +546,8 @@ if ($page === 'daftar') {
             margin-bottom: 24px;
             padding: 8px;
             border-radius: 16px;
-            background: #EAF4FB;
-            box-shadow: inset 4px 4px 8px #c5d6e4, inset -4px -4px 8px #ffffff;
+            background: var(--bg);
+            box-shadow: inset 4px 4px 8px var(--shadow-dark), inset -4px -4px 8px var(--shadow-light);
         }
         .nav-link {
             text-decoration: none;
@@ -343,40 +555,40 @@ if ($page === 'daftar') {
             border-radius: 12px;
             font-size: 14px;
             font-weight: 700;
-            color: #04428C;
-            background: #EAF4FB;
-            box-shadow: 4px 4px 8px #c5d6e4, -4px -4px 8px #ffffff;
+            color: var(--text);
+            background: var(--bg);
+            box-shadow: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
             transition: all 0.2s ease;
         }
-        .nav-link:hover { color: #0550a8; transform: translateY(-1px); }
+        .nav-link:hover { color: var(--primary-hover); transform: translateY(-1px); }
         .nav-link.active {
-            background: #04428C;
-            color: #EAF4FB;
-            box-shadow: inset 3px 3px 6px #022a5c, inset -3px -3px 6px #065abc;
+            background: var(--primary);
+            color: var(--primary-text);
+            box-shadow: inset 3px 3px 6px var(--primary-shadow-dark), inset -3px -3px 6px var(--primary-shadow-light);
             transform: none;
         }
 
         /* Styling Kotak Notifikasi */
         .alert-sukses {
-            background: #EAF4FB;
-            color: #04428C;
+            background: var(--bg);
+            color: var(--text);
             padding: 14px 18px;
             border-radius: 14px;
             margin-bottom: 20px;
-            border-left: 5px solid #04428C;
-            box-shadow: 6px 6px 12px #c5d6e4, -6px -6px 12px #ffffff;
+            border-left: 5px solid var(--primary);
+            box-shadow: 6px 6px 12px var(--shadow-dark), -6px -6px 12px var(--shadow-light);
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
         .alert-error {
-            background: #EAF4FB;
-            color: #E33B3B;
+            background: var(--bg);
+            color: var(--danger);
             padding: 14px 18px;
             border-radius: 14px;
             margin-bottom: 20px;
-            border-left: 5px solid #E33B3B;
-            box-shadow: 6px 6px 12px #c5d6e4, -6px -6px 12px #ffffff;
+            border-left: 5px solid var(--danger);
+            box-shadow: 6px 6px 12px var(--shadow-dark), -6px -6px 12px var(--shadow-light);
         }
         .close-alert {
             background: none;
@@ -400,43 +612,55 @@ if ($page === 'daftar') {
             top: 0;
             width: 100%;
             height: 100%;
-            background-color: rgba(4, 66, 140, 0.35);
+            background-color: var(--modal-backdrop);
             backdrop-filter: blur(3px);
         }
         .modal-content {
-            background-color: #EAF4FB;
+            background-color: var(--bg);
             margin: 6% auto;
             padding: 26px;
             border-radius: 20px;
             width: 90%;
             max-width: 440px;
-            box-shadow: 12px 12px 24px rgba(4, 66, 140, 0.25), -8px -8px 20px rgba(255, 255, 255, 0.85);
+            box-shadow: 12px 12px 24px var(--modal-shadow-dark), -8px -8px 20px var(--modal-shadow-light);
         }
-        .modal-content h3 { margin-top: 0; color: #04428C; }
+        .modal-content h3 { margin-top: 0; color: var(--text); }
         .modal-content label {
             display: block;
             font-size: 13px;
             font-weight: 700;
             margin: 12px 0 6px;
-            color: #04428C;
+            color: var(--text);
         }
         .modal-footer { margin-top: 20px; text-align: right; display: flex; justify-content: flex-end; gap: 10px; }
         .btn-batal {
-            background: #EAF4FB;
-            color: #E33B3B;
-            box-shadow: 4px 4px 8px #c5d6e4, -4px -4px 8px #ffffff;
+            background: var(--bg);
+            color: var(--danger);
+            box-shadow: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
         }
-        .btn-batal:hover { background: #dfeef9; }
+        .btn-batal:hover { background: var(--surface-hover); }
     </style>
 </head>
 <body>
 
-<h2>Sistem Pendaftaran & Uang Komitmen — Korpus Institute 2026</h2>
+<div class="top-bar">
+    <h2>Pendaftaran Korpus Institute 2026</h2>
+    <div class="top-actions">
+        <span class="user-badge">
+            <?= htmlspecialchars($_SESSION['username']) ?>
+            <span class="user-role"><?= htmlspecialchars($_SESSION['role']) ?></span>
+        </span>
+        <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleTheme()">🌙 Dark Mode</button>
+        <a href="logout.php" class="btn-logout" onclick="return confirm('Yakin ingin logout?')">Logout</a>
+    </div>
+</div>
 
+<?php if ($is_admin): ?>
 <nav class="nav-bar">
     <a href="index.php" class="nav-link <?= $page === 'tambah' ? 'active' : '' ?>">Tambah Pendaftar</a>
     <a href="index.php?page=daftar" class="nav-link <?= $page === 'daftar' ? 'active' : '' ?>">Daftar Pendaftar</a>
 </nav>
+<?php endif; ?>
 
 <?php if (!empty($pesan_sukses)): ?>
     <div class="alert-sukses" id="notifikasiSukses">
@@ -464,15 +688,36 @@ if ($page === 'daftar') {
                 <option value="<?= $div['divisi_id'] ?>"><?= htmlspecialchars($div['nama_divisi']) ?></option>
             <?php endforeach; ?>
         </select>
-        <button type="submit" name="tambah">Daftar & Buat Tagihan</button>
+        <button type="submit" name="tambah">Daftar</button>
     </form>
 </div>
 <?php endif; ?>
 
-<?php if ($page === 'daftar'): ?>
-<!-- TABEL READ, UPDATE, DELETE -->
+<?php if ($is_admin && $page === 'daftar'): ?>
+<!-- TABEL READ, UPDATE, DELETE (Khusus Admin) -->
 <div class="card">
     <h3>Daftar Peserta & Status Pembayaran Komitmen</h3>
+    <form method="GET" action="index.php" class="filter-bar">
+        <input type="hidden" name="page" value="daftar">
+        <input type="text" name="filter_nim" placeholder="Cari berdasarkan NIM..." value="<?= htmlspecialchars($filter_nim) ?>">
+        <select name="filter_divisi">
+            <option value="">-- Semua Divisi --</option>
+            <?php foreach ($daftar_divisi as $div): ?>
+                <option value="<?= $div['divisi_id'] ?>" <?= $filter_divisi === (int)$div['divisi_id'] ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($div['nama_divisi']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+        <select name="filter_status">
+            <option value="">-- Semua Status --</option>
+            <option value="Lunas" <?= $filter_status === 'Lunas' ? 'selected' : '' ?>>Lunas</option>
+            <option value="Belum lunas" <?= $filter_status === 'Belum lunas' ? 'selected' : '' ?>>Belum lunas</option>
+        </select>
+        <div class="filter-actions">
+            <button type="submit">Filter</button>
+            <a href="index.php?page=daftar" class="btn-reset">Reset</a>
+        </div>
+    </form>
     <div class="table-wrap">
     <table>
         <thead>
@@ -489,6 +734,11 @@ if ($page === 'daftar') {
             </tr>
         </thead>
         <tbody>
+            <?php if (pg_num_rows($data_pendaftar) === 0): ?>
+            <tr>
+                <td colspan="9" class="empty-row">Tidak ada data pendaftar yang sesuai dengan filter.</td>
+            </tr>
+            <?php endif; ?>
             <?php $no = 1; while ($row = pg_fetch_assoc($data_pendaftar)): ?>
             <tr>
                 <td><?= $no++ ?></td>
@@ -591,6 +841,30 @@ window.onclick = function(event) {
 }
 </script>
 <?php endif; ?>
+
+<script>
+function updateThemeButton() {
+    var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    var btn = document.getElementById('themeToggle');
+    if (btn) {
+        btn.textContent = isDark ? '☀️ Light Mode' : '🌙 Dark Mode';
+    }
+}
+
+function toggleTheme() {
+    var root = document.documentElement;
+    if (root.getAttribute('data-theme') === 'dark') {
+        root.removeAttribute('data-theme');
+        localStorage.setItem('korpus_theme', 'light');
+    } else {
+        root.setAttribute('data-theme', 'dark');
+        localStorage.setItem('korpus_theme', 'dark');
+    }
+    updateThemeButton();
+}
+
+updateThemeButton();
+</script>
 
 </body>
 </html>

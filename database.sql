@@ -1099,6 +1099,23 @@ ALTER TABLE ONLY public.tabloid_mini
     ADD CONSTRAINT tabloid_mini_kelompok_id_fkey FOREIGN KEY (kelompok_id) REFERENCES public.kelompok(kelompok_id);
 
 
+--
+-- Tabel users untuk autentikasi berbasis role (RBAC: admin & peserta)
+--
+
+CREATE TABLE IF NOT EXISTS public.users (
+    user_id SERIAL PRIMARY KEY,
+    username VARCHAR(50) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'peserta'))
+);
+
+INSERT INTO public.users (username, password, role) VALUES
+    ('admin', '$2y$12$uWUEfLC9Yzcm87Satns88.An4LWurw5Mfgk0.qKnA4zCypn56tXga', 'admin'),
+    ('peserta', '$2y$12$eo.CeWM2d7GMun0NjcNLs.o58ytkr8CfeAIDs1sOOoLo6MoETd6WO', 'peserta')
+ON CONFLICT (username) DO NOTHING;
+
+
 -- Completed on 2026-12-01 13:52:56
 
 --
