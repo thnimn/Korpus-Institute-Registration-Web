@@ -23,8 +23,8 @@ if (isset($_POST['tambah'])) {
 
         $res2 = pg_query_params(
             $conn,
-            "INSERT INTO Pendaftaran (Peserta_ID, Divisi_ID) VALUES ($1, $2) RETURNING Pendaftaran_ID",
-            [$peserta_id, $divisi]
+            "INSERT INTO Pendaftaran (Peserta_ID, Divisi_ID, Tanggal_Daftar) VALUES ($1, $2, $3) RETURNING Pendaftaran_ID",
+            [$peserta_id, $divisi, date('Y-m-d')]
         );
         if (!$res2) throw new Exception(pg_last_error($conn));
         $pendaftaran_id = pg_fetch_result($res2, 0, 'pendaftaran_id');
@@ -151,7 +151,7 @@ $data_pendaftar = null;
 if ($page === 'daftar') {
     $query_read = "SELECT 
                     p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP,
-                    pd.Pendaftaran_ID, pd.Divisi_ID,
+                    pd.Pendaftaran_ID, pd.Divisi_ID, pd.Tanggal_Daftar,
                     d.Nama_Divisi,
                     pb.Pembayaran_ID, pb.Jumlah_Bayar, pb.Status_Pembayaran, pb.Tanggal_Bayar
                    FROM Peserta p
@@ -258,6 +258,7 @@ if ($page === 'daftar') {
                 <th>Nama & Kontak</th>
                 <th>NIM</th>
                 <th>Divisi Pilihan</th>
+                <th>Tgl Daftar</th>
                 <th>Tagihan</th>
                 <th>Status</th>
                 <th>Tgl Bayar</th>
@@ -274,6 +275,7 @@ if ($page === 'daftar') {
                 </td>
                 <td><?= htmlspecialchars($row['nim']) ?></td>
                 <td><b><?= htmlspecialchars($row['nama_divisi']) ?></b></td>
+                <td><?= htmlspecialchars($row['tanggal_daftar'] ?? '-') ?></td>
                 <td>Rp<?= number_format($row['jumlah_bayar'], 0, ',', '.') ?></td>
                 <td>
                     <?php if ($row['status_pembayaran'] == 'Lunas'): ?>
