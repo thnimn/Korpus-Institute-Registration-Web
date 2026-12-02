@@ -9,51 +9,56 @@ if (!isset($_SESSION['user_id'], $_SESSION['role']) || !in_array($_SESSION['role
 include 'db.php';
 
 $is_admin = ($_SESSION['role'] === 'admin');
-$page     = ($is_admin && isset($_GET['page']) && $_GET['page'] === 'daftar') ? 'daftar' : 'tambah';
+$page     = $is_admin ? 'daftar' : 'tambah';
 
 if (!$is_admin && isset($_GET['page']) && $_GET['page'] === 'daftar') {
     $error = "Akses ditolak: hanya admin yang dapat melihat daftar pendaftar.";
 }
 
-// --- 1. CREATE: Tambah Peserta + Pendaftaran + Tagihan Pembayaran ---
+// --- 1. CREATE: Tambah Peserta + Pendaftaran + Tagihan Pembayaran (Khusus Peserta) ---
 if (isset($_POST['tambah'])) {
-    $nama   = $_POST['nama'];
-    $nim    = $_POST['nim'];
-    $email  = $_POST['email'];
-    $no_hp  = !empty($_POST['no_hp']) ? $_POST['no_hp'] : null;
-    $divisi = (int) $_POST['divisi_id'];
+    if ($is_admin) {
+        $error = "Akses ditolak: admin tidak memiliki fitur tambah peserta.";
+    } else {
+        $nama   = $_POST['nama'];
+        $nim    = $_POST['nim'];
+        $email  = $_POST['email'];
+        $no_hp  = !empty($_POST['no_hp']) ? $_POST['no_hp'] : null;
+        $divisi = (int) $_POST['divisi_id'];
 
-    pg_query($conn, "BEGIN");
-    try {
-        $res1 = pg_query_params(
-            $conn,
-            "INSERT INTO Peserta (Nama_Peserta, NIM, Email, No_HP) VALUES ($1, $2, $3, $4) RETURNING Peserta_ID",
-            [$nama, $nim, $email, $no_hp]
-        );
-        if (!$res1) throw new Exception(pg_last_error($conn));
-        $peserta_id = pg_fetch_result($res1, 0, 'peserta_id');
+        pg_query($conn, "BEGIN");
+        try {
+            $res1 = pg_query_params(
+                $conn,
+                "INSERT INTO Peserta (Nama_Peserta, NIM, Email, No_HP) VALUES ($1, $2, $3, $4) RETURNING Peserta_ID",
+                [$nama, $nim, $email, $no_hp]
+            );
+            if (!$res1) throw new Exception(pg_last_error($conn));
+            $peserta_id = pg_fetch_result($res1, 0, 'peserta_id');
 
-        $res2 = pg_query_params(
-            $conn,
-            "INSERT INTO Pendaftaran (Peserta_ID, Divisi_ID, Tanggal_Daftar) VALUES ($1, $2, $3) RETURNING Pendaftaran_ID",
-            [$peserta_id, $divisi, date('Y-m-d')]
-        );
-        if (!$res2) throw new Exception(pg_last_error($conn));
-        $pendaftaran_id = pg_fetch_result($res2, 0, 'pendaftaran_id');
+            $res2 = pg_query_params(
+                $conn,
+                "INSERT INTO Pendaftaran (Peserta_ID, Divisi_ID, Tanggal_Daftar) VALUES ($1, $2, $3) RETURNING Pendaftaran_ID",
+                [$peserta_id, $divisi, date('Y-m-d')]
+            );
+            if (!$res2) throw new Exception(pg_last_error($conn));
+            $pendaftaran_id = pg_fetch_result($res2, 0, 'pendaftaran_id');
 
-        $res3 = pg_query_params(
-            $conn,
-            "INSERT INTO Pembayaran (Pendaftaran_ID, Jumlah_Bayar, Status_Pembayaran, Tanggal_Bayar) VALUES ($1, 15000.00, 'Belum lunas', NULL)",
-            [$pendaftaran_id]
-        );
-        if (!$res3) throw new Exception(pg_last_error($conn));
+            $res3 = pg_query_params(
+                $conn,
+                "INSERT INTO Pembayaran (Pendaftaran_ID, Jumlah_Bayar, Status_Pembayaran, Tanggal_Bayar) VALUES ($1, 15000.00, 'Belum lunas', NULL)",
+                [$pendaftaran_id]
+            );
+            if (!$res3) throw new Exception(pg_last_error($conn));
 
-        pg_query($conn, "COMMIT");
-        header("Location: index.php?pesan=berhasil_tambah");
-        exit;
-    } catch (Exception $e) {
-        pg_query($conn, "ROLLBACK");
-        $error = "Gagal mendaftar: " . $e->getMessage();
+            pg_query($conn, "COMMIT");
+            $_SESSION['peserta_saya_id'] = (int) $peserta_id;
+            header("Location: index.php?pesan=berhasil_tambah");
+            exit;
+        } catch (Exception $e) {
+            pg_query($conn, "ROLLBACK");
+            $error = "Gagal mendaftar: " . $e->getMessage();
+        }
     }
 }
 
@@ -210,6 +215,27 @@ if ($is_admin && $page === 'daftar') {
         ? pg_query_params($conn, $query_read, $params)
         : pg_query($conn, $query_read);
 }
+
+$data_saya = null;
+if (!$is_admin && isset($_SESSION['peserta_saya_id'])) {
+    $query_saya = "SELECT 
+                    p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP,
+                    pd.Tanggal_Daftar,
+                    d.Nama_Divisi,
+                    pb.Jumlah_Bayar, pb.Status_Pembayaran, pb.Tanggal_Bayar
+                   FROM Peserta p
+                   JOIN Pendaftaran pd ON p.Peserta_ID = pd.Peserta_ID
+                   JOIN Divisi d ON pd.Divisi_ID = d.Divisi_ID
+                   JOIN Pembayaran pb ON pd.Pendaftaran_ID = pb.Pendaftaran_ID
+                   WHERE p.Peserta_ID = $1
+                   LIMIT 1";
+    $res_saya = pg_query_params($conn, $query_saya, [(int) $_SESSION['peserta_saya_id']]);
+    if ($res_saya && ($row_saya = pg_fetch_assoc($res_saya))) {
+        $data_saya = $row_saya;
+    } else {
+        unset($_SESSION['peserta_saya_id']);
+    }
+}
 ?>
 
 <!DOCTYPE html>
@@ -278,7 +304,7 @@ if ($is_admin && $page === 'daftar') {
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
             margin: 0 auto;
             padding: 32px 24px;
-            max-width: 1140px;
+            max-width: 1360px;
             background: var(--bg);
             color: var(--text);
             transition: background 0.25s ease, color 0.25s ease;
@@ -475,6 +501,7 @@ if ($is_admin && $page === 'daftar') {
         th:first-child { border-top-left-radius: 12px; }
         th:last-child { border-top-right-radius: 12px; }
         tbody tr:hover { background: var(--row-hover); }
+        td:nth-child(5), td:nth-child(7), td:nth-child(8), td:nth-child(9) { white-space: nowrap; }
         td small { color: var(--text-muted); }
         .empty-row {
             text-align: center;
@@ -639,6 +666,32 @@ if ($is_admin && $page === 'daftar') {
             box-shadow: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
         }
         .btn-batal:hover { background: var(--surface-hover); }
+
+        /* Kartu Data Diri Peserta */
+        .detail-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 14px;
+        }
+        .detail-item {
+            background: var(--bg);
+            padding: 13px 16px;
+            border-radius: 14px;
+            box-shadow: inset 3px 3px 7px var(--shadow-dark), inset -3px -3px 7px var(--shadow-light);
+        }
+        .detail-label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--text-muted);
+            margin-bottom: 5px;
+        }
+        .detail-value {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--text);
+            word-break: break-word;
+        }
     </style>
 </head>
 <body>
@@ -654,13 +707,6 @@ if ($is_admin && $page === 'daftar') {
         <a href="logout.php" class="btn-logout" onclick="return confirm('Yakin ingin logout?')">Logout</a>
     </div>
 </div>
-
-<?php if ($is_admin): ?>
-<nav class="nav-bar">
-    <a href="index.php" class="nav-link <?= $page === 'tambah' ? 'active' : '' ?>">Tambah Pendaftar</a>
-    <a href="index.php?page=daftar" class="nav-link <?= $page === 'daftar' ? 'active' : '' ?>">Daftar Pendaftar</a>
-</nav>
-<?php endif; ?>
 
 <?php if (!empty($pesan_sukses)): ?>
     <div class="alert-sukses" id="notifikasiSukses">
@@ -691,6 +737,57 @@ if ($is_admin && $page === 'daftar') {
         <button type="submit" name="tambah">Daftar</button>
     </form>
 </div>
+
+<?php if (!$is_admin && $data_saya): ?>
+<!-- DATA PENDAFTARAN MILIK PESERTA SENDIRI -->
+<div class="card">
+    <h3>Data Pendaftaran Saya</h3>
+    <div class="detail-grid">
+        <div class="detail-item">
+            <span class="detail-label">Nama Lengkap</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['nama_peserta']) ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">NIM</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['nim']) ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Email</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['email']) ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">No. HP</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['no_hp'] ?? '-') ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Divisi Pilihan</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['nama_divisi']) ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Tanggal Daftar</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['tanggal_daftar'] ?? '-') ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Tagihan Komitmen</span>
+            <span class="detail-value">Rp<?= number_format($data_saya['jumlah_bayar'], 0, ',', '.') ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Status Pembayaran</span>
+            <span class="detail-value">
+                <?php if ($data_saya['status_pembayaran'] == 'Lunas'): ?>
+                    <span class="badge-lunas">Lunas</span>
+                <?php else: ?>
+                    <span class="badge-belum">Belum lunas</span>
+                <?php endif; ?>
+            </span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Tanggal Bayar</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['tanggal_bayar'] ?? '-') ?></span>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 <?php endif; ?>
 
 <?php if ($is_admin && $page === 'daftar'): ?>
