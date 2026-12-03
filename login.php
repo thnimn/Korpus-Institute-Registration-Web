@@ -19,16 +19,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     } else {
         $res = pg_query_params(
             $conn,
-            "SELECT user_id, username, password, role FROM users WHERE username = $1 LIMIT 1",
+            "SELECT user_id, username, password, role, peserta_id FROM users WHERE username = $1 LIMIT 1",
             [$username]
         );
 
         if ($res && ($user = pg_fetch_assoc($res))) {
             if (password_verify($password, $user['password']) && in_array($user['role'], ['admin', 'peserta'], true)) {
                 session_regenerate_id(true);
-                $_SESSION['user_id']  = (int) $user['user_id'];
-                $_SESSION['username'] = $user['username'];
-                $_SESSION['role']     = $user['role'];
+                $_SESSION['user_id']    = (int) $user['user_id'];
+                $_SESSION['username']   = $user['username'];
+                $_SESSION['role']       = $user['role'];
+                $_SESSION['peserta_id'] = $user['peserta_id'] !== null ? (int) $user['peserta_id'] : null;
 
                 header("Location: index.php");
                 exit;
@@ -86,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
 
         * { box-sizing: border-box; }
         body {
-            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            font-family: 'SF Pro Display', 'SF Pro Text', 'SF Pro', -apple-system, 'Segoe UI', system-ui, sans-serif;
             margin: 0;
             min-height: 100vh;
             display: flex;
@@ -144,6 +145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
             color: var(--text);
         }
         input {
+            font-family: inherit;
             width: 100%;
             padding: 12px 15px;
             border: none;
@@ -160,6 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
             box-shadow: inset 4px 4px 8px var(--shadow-dark), inset -4px -4px 8px var(--shadow-light), 0 0 0 2px var(--primary);
         }
         .btn-login {
+            font-family: inherit;
             width: 100%;
             margin-top: 22px;
             padding: 13px 20px;
@@ -207,12 +210,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
         <div class="alert-error"><b>Gagal:</b> <?= htmlspecialchars($error) ?></div>
     <?php endif; ?>
 
-    <form method="POST" action="login.php">
+    <form method="POST" action="login.php" autocomplete="off">
         <label for="username">Username</label>
-        <input type="text" id="username" name="username" placeholder="Masukkan username" value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" required autofocus>
+        <input type="text" id="username" name="username" placeholder="Masukkan username" value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" autocomplete="off" required autofocus>
 
         <label for="password">Password</label>
-        <input type="password" id="password" name="password" placeholder="Masukkan password" required>
+        <input type="password" id="password" name="password" placeholder="Masukkan password" autocomplete="new-password" required>
 
         <button type="submit" name="login" class="btn-login">Masuk</button>
     </form>

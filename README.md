@@ -32,7 +32,7 @@ Aplikasi web CRUD berbasis **PHP Native** dan **PostgreSQL** untuk mengelola pen
 
 | Role | Username | Password |
 | :--- | :--- | :--- |
-| `admin` | `admin` | `admin123` |
+| `admin` | `Panitia` | `Panit123` |
 | `peserta` | `peserta` | `peserta123` |
 
 ---

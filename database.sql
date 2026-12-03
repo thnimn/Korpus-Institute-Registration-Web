@@ -1107,11 +1107,12 @@ CREATE TABLE IF NOT EXISTS public.users (
     user_id SERIAL PRIMARY KEY,
     username VARCHAR(50) UNIQUE NOT NULL,
     password VARCHAR(255) NOT NULL,
-    role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'peserta'))
+    role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'peserta')),
+    peserta_id INTEGER REFERENCES public.peserta(peserta_id) ON DELETE CASCADE
 );
 
 INSERT INTO public.users (username, password, role) VALUES
-    ('admin', '$2y$12$uWUEfLC9Yzcm87Satns88.An4LWurw5Mfgk0.qKnA4zCypn56tXga', 'admin'),
+    ('Panitia', '$2y$12$stfxEMQ/TDfSHUOKuGF25uJdc754p2J6Q/RME/DZAW0YL3tGL19ym', 'admin'),
     ('peserta', '$2y$12$eo.CeWM2d7GMun0NjcNLs.o58ytkr8CfeAIDs1sOOoLo6MoETd6WO', 'peserta')
 ON CONFLICT (username) DO NOTHING;
 
