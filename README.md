@@ -51,7 +51,7 @@ Aplikasi web CRUD berbasis **PHP Native** dan **PostgreSQL** untuk mengelola pen
 5. Role `peserta` tidak dapat melihat daftar seluruh pendaftar maupun melakukan aksi Edit, Lunasi, atau Hapus.
 
 ### 3. Alur Penggunaan untuk Role `admin`
-1. Setelah login sebagai `admin`, user langsung masuk ke halaman **Daftar Peserta & Status Pembayaran Komitmen** (tanpa form tambah peserta).
+1. Setelah login sebagai `admin`, user langsung masuk ke halaman **Daftar Peserta & Status Pembayaran Komitmen**.
 2. **Filter Data**: Admin dapat menyaring tabel berdasarkan **NIM**, **Divisi Pilihan**, dan **Status Pembayaran** (`Lunas` / `Belum lunas`), atau klik **Reset** untuk menampilkan semua data kembali.
 3. **Aksi Manajemen Data**:
    - **Edit**: Membuka modal pop-up untuk memperbarui data diri peserta dan divisi pilihan.
