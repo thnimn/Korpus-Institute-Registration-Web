@@ -135,7 +135,45 @@ if (isset($_POST['update_peserta'])) {
     }
 }
 
-// --- 2B. UPDATE PELUNASAN PEMBAYARAN (Khusus Admin) ---
+// --- 2B. PEMBAYARAN KOMITMEN OLEH PESERTA ---
+if (isset($_POST['bayar_peserta'])) {
+    if ($is_admin || empty($_SESSION['peserta_id'])) {
+        $error = "Akses ditolak: hanya peserta terdaftar yang dapat membayar tagihan sendiri.";
+    } else {
+        $nominal_bayar = $_POST['nominal_bayar'] ?? '';
+
+        if (!is_string($nominal_bayar) || !ctype_digit($nominal_bayar) || (int) $nominal_bayar !== 15000) {
+            $error = "Nominal pembayaran harus tepat Rp15.000.";
+        } else {
+            $u_bayar = pg_query_params(
+                $conn,
+                "UPDATE Pembayaran
+                 SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = $1
+                 WHERE Pendaftaran_ID = (
+                     SELECT Pendaftaran_ID
+                     FROM Pendaftaran
+                     WHERE Peserta_ID = $2
+                     ORDER BY Pendaftaran_ID DESC
+                     LIMIT 1
+                 )
+                 AND Status_Pembayaran = 'Belum lunas'
+                 RETURNING Pembayaran_ID",
+                [date('Y-m-d'), (int) $_SESSION['peserta_id']]
+            );
+
+            if (!$u_bayar) {
+                $error = "Gagal memproses pembayaran: " . pg_last_error($conn);
+            } elseif (pg_num_rows($u_bayar) > 0) {
+                header("Location: index.php?pesan=berhasil_bayar_peserta");
+                exit;
+            } else {
+                $error = "Tagihan pembayaran tidak ditemukan atau sudah lunas.";
+            }
+        }
+    }
+}
+
+// --- 2C. UPDATE PELUNASAN PEMBAYARAN (Khusus Admin) ---
 if (isset($_GET['lunasi'])) {
     if (!$is_admin) {
         $error = "Akses ditolak: hanya admin yang dapat memproses pelunasan.";
@@ -202,6 +240,9 @@ if (isset($_GET['pesan'])) {
             break;
         case 'berhasil_lunas':
             $pesan_sukses = "Pelunasan berhasil dicatat.";
+            break;
+        case 'berhasil_bayar_peserta':
+            $pesan_sukses = "Pembayaran Rp15.000 berhasil dicatat. Status pembayaran Anda sekarang Lunas.";
             break;
         case 'berhasil_hapus':
             $pesan_sukses = "Data berhasil dihapus.";
@@ -734,6 +775,23 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             color: var(--text);
             word-break: break-word;
         }
+        .payment-form {
+            display: grid;
+            grid-template-columns: minmax(180px, 1fr) auto;
+            gap: 12px;
+            align-items: end;
+            max-width: 520px;
+            margin-top: 20px;
+        }
+        .payment-form label {
+            display: block;
+            font-size: 13px;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+        @media (max-width: 520px) {
+            .payment-form { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body>
@@ -830,6 +888,15 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             <span class="detail-value"><?= htmlspecialchars($data_saya['tanggal_bayar'] ?? '-') ?></span>
         </div>
     </div>
+    <?php if ($data_saya['status_pembayaran'] !== 'Lunas'): ?>
+    <form method="POST" action="index.php" class="payment-form">
+        <div>
+            <label for="nominal_bayar">Nominal pembayaran (Rp)</label>
+            <input type="number" id="nominal_bayar" name="nominal_bayar" min="15000" max="15000" step="1" value="15000" required>
+        </div>
+        <button type="submit" name="bayar_peserta">Bayar Rp15.000</button>
+    </form>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 <?php endif; ?>

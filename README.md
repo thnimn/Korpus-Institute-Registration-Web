@@ -48,7 +48,8 @@ Aplikasi web CRUD berbasis **PHP Native** dan **PostgreSQL** untuk mengelola pen
 2. Isi **Nama Lengkap**, **NIM** (maks 11 karakter), **Email**, **No. HP** *(opsional)*, dan pilih **Divisi**.
 3. Klik **Daftar**. Sistem akan menyimpan data ke tabel `Peserta`, `Pendaftaran` (mencatat `Tanggal_Daftar` hari ini), dan membuat tagihan komitmen sebesar **Rp15.000** berstatus `Belum lunas` di tabel `Pembayaran`.
 4. Setelah berhasil mendaftar, notifikasi sukses muncul dan di bawah form akan tampil kartu **Data Pendaftaran Saya** yang menampilkan data milik peserta tersebut saja (Nama, NIM, Email, No. HP, Divisi Pilihan, Tanggal Daftar, Tagihan, Status Pembayaran, dan Tanggal Bayar).
-5. Role `peserta` tidak dapat melihat daftar seluruh pendaftar maupun melakukan aksi Edit, Lunasi, atau Hapus.
+5. Peserta mengisi nominal **Rp15.000** pada kolom pembayaran lalu klik **Bayar Rp15.000**. Sistem mencatat pembayaran sebagai `Lunas`, memperbarui tanggal bayar, dan perubahan status langsung terlihat pada daftar admin.
+6. Role `peserta` tidak dapat melihat daftar seluruh pendaftar maupun melakukan aksi Edit, Lunasi admin, atau Hapus.
 
 ### 3. Alur Penggunaan untuk Role `admin`
 1. Setelah login sebagai `admin`, user langsung masuk ke halaman **Daftar Peserta & Status Pembayaran Komitmen**.
