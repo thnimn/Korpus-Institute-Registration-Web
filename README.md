@@ -37,12 +37,9 @@ Aplikasi web CRUD berbasis **PHP Native** dan **PostgreSQL** untuk mengelola pen
 
 ---
 
-## Contoh Akun untuk Testing
+## Cara Mencoba Aplikasi
 
-| Peran | Username | Password |
-| :--- | :--- | :--- |
-| `Panitia` | `Fachri_admin` | `M0403251033f` |
-| `Peserta` | `Fathan` | `M0403251234f` |
+Untuk mencoba sistem, buka `login.php`, pilih **Login sebagai Peserta**, lalu klik **Buat Akun & Daftar Peserta** (`index.php?mode=daftar`) untuk mendaftarkan peserta baru dan mendapatkan akun otomatis.
 
 ---
 
