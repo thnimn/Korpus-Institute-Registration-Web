@@ -1,7 +1,7 @@
 <?php
 $host     = 'localhost';
 $port     = '5432';
-$dbname   = 'korpus_institute'; 
+$dbname   = 'korpus_institute_web'; 
 $user     = 'postgres';
 $password = 'PAKAI PASSWORD KALIAN';
 

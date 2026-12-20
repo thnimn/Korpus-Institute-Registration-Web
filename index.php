@@ -1,193 +1,164 @@
 <?php
 session_start();
 
-if (!isset($_SESSION['user_id'], $_SESSION['role']) || !in_array($_SESSION['role'], ['admin', 'peserta'], true)) {
+$is_logged_in     = isset($_SESSION['role']) && in_array($_SESSION['role'], ['panitia', 'peserta'], true);
+$is_register_mode = (!$is_logged_in && isset($_GET['mode']) && $_GET['mode'] === 'daftar') || (!$is_logged_in && isset($_POST['tambah']));
+
+if (!$is_logged_in && !$is_register_mode) {
     header("Location: login.php");
     exit;
 }
 
 include 'db.php';
 
-$is_admin = ($_SESSION['role'] === 'admin');
-$page     = $is_admin ? 'daftar' : 'tambah';
+$is_admin = $is_logged_in && ($_SESSION['role'] === 'panitia');
 
-if (!$is_admin && isset($_GET['page']) && $_GET['page'] === 'daftar') {
-    $error = "Akses ditolak: hanya admin yang dapat melihat daftar pendaftar.";
-}
+$daftar_divisi             = ['Reporter', 'Marcomm', 'Ilustrator', 'Fotografer', 'Layouter'];
+$daftar_status_pendaftaran = ['Terdaftar', 'Dibatalkan'];
+$daftar_status_pembayaran  = ['Lunas', 'Belum Lunas', 'Menunggu Verifikasi'];
 
-// --- 1. CREATE: Tambah Peserta + Pendaftaran + Tagihan Pembayaran + Akun Login (Khusus Peserta Baru) ---
+// --- 1. CREATE: Pendaftaran Peserta Baru + Akun Otomatis ---
 if (isset($_POST['tambah'])) {
-    if ($is_admin || !empty($_SESSION['peserta_id'])) {
-        $error = "Akses ditolak: akun Anda tidak memiliki fitur pendaftaran baru.";
+    if ($is_logged_in) {
+        $error = "Akses ditolak: Anda sudah login dan tidak dapat membuat pendaftaran baru di sini.";
     } else {
-        $nama   = trim($_POST['nama']);
-        $nim    = trim($_POST['nim']);
-        $email  = trim($_POST['email']);
-        $no_hp  = !empty($_POST['no_hp']) ? trim($_POST['no_hp']) : null;
-        $divisi = (int) $_POST['divisi_id'];
+        $nama           = trim($_POST['nama'] ?? '');
+        $nim            = trim($_POST['nim'] ?? '');
+        $email          = trim($_POST['email'] ?? '');
+        $no_hp          = trim($_POST['no_hp'] ?? '');
+        $no_hp          = ($no_hp !== '') ? $no_hp : '-';
+        $pilihan_divisi = $_POST['pilihan_divisi'] ?? '';
 
-        pg_query($conn, "BEGIN");
-        try {
-            $res1 = pg_query_params(
-                $conn,
-                "INSERT INTO Peserta (Nama_Peserta, NIM, Email, No_HP) VALUES ($1, $2, $3, $4) RETURNING Peserta_ID",
-                [$nama, $nim, $email, $no_hp]
-            );
-            if (!$res1) throw new Exception(pg_last_error($conn));
-            $peserta_id = pg_fetch_result($res1, 0, 'peserta_id');
+        if ($nama === '' || $nim === '' || $email === '' || !in_array($pilihan_divisi, $daftar_divisi, true)) {
+            $error = "Mohon lengkapi semua data pendaftaran dengan pilihan divisi yang valid.";
+        } else {
+            pg_query($conn, "BEGIN");
+            try {
+                // Generate Username: kata pertama nama dengan huruf awal kapital, sisanya huruf kecil
+                $parts         = preg_split('/\s+/', $nama);
+                $first_word    = $parts[0] ?? 'Peserta';
+                $base_username = ucfirst(strtolower($first_word));
+                $new_username  = $base_username;
+                $suffix        = 2;
 
-            $res2 = pg_query_params(
-                $conn,
-                "INSERT INTO Pendaftaran (Peserta_ID, Divisi_ID, Tanggal_Daftar) VALUES ($1, $2, $3) RETURNING Pendaftaran_ID",
-                [$peserta_id, $divisi, date('Y-m-d')]
-            );
-            if (!$res2) throw new Exception(pg_last_error($conn));
-            $pendaftaran_id = pg_fetch_result($res2, 0, 'pendaftaran_id');
-
-            $res3 = pg_query_params(
-                $conn,
-                "INSERT INTO Pembayaran (Pendaftaran_ID, Jumlah_Bayar, Status_Pembayaran, Tanggal_Bayar) VALUES ($1, 15000.00, 'Belum lunas', NULL)",
-                [$pendaftaran_id]
-            );
-            if (!$res3) throw new Exception(pg_last_error($conn));
-
-            // Buat akun login otomatis untuk peserta
-            $parts         = preg_split('/\s+/', $nama);
-            $first_word    = $parts[0] ?? 'Peserta';
-            $base_username = ucfirst(strtolower($first_word));
-            $new_username  = $base_username;
-            $suffix        = 2;
-            while (true) {
-                $chk_user = pg_query_params($conn, "SELECT 1 FROM users WHERE username = $1", [$new_username]);
-                if ($chk_user && pg_num_rows($chk_user) === 0) {
-                    break;
+                while (true) {
+                    $chk1 = pg_query_params($conn, "SELECT 1 FROM Peserta WHERE Username = $1", [$new_username]);
+                    $chk2 = pg_query_params($conn, "SELECT 1 FROM Panitia WHERE Username = $1", [$new_username]);
+                    if ($chk1 && pg_num_rows($chk1) === 0 && $chk2 && pg_num_rows($chk2) === 0) {
+                        break;
+                    }
+                    $new_username = $base_username . $suffix;
+                    $suffix++;
                 }
-                $new_username = $base_username . $suffix;
-                $suffix++;
+
+                // Generate Password: NIM lengkap + huruf pertama nama dalam huruf kecil
+                $raw_password = $nim . strtolower(substr($first_word, 0, 1));
+
+                $res1 = pg_query_params(
+                    $conn,
+                    "INSERT INTO Peserta (Nama_Peserta, NIM, Email, No_HP, Username, Password) VALUES ($1, $2, $3, $4, $5, $6) RETURNING Peserta_ID",
+                    [$nama, $nim, $email, $no_hp, $new_username, $raw_password]
+                );
+                if (!$res1) throw new Exception(pg_last_error($conn));
+                $peserta_id = pg_fetch_result($res1, 0, 'peserta_id');
+
+                $res2 = pg_query_params(
+                    $conn,
+                    "INSERT INTO Pendaftaran (Peserta_ID, Panitia_ID, Tanggal_Daftar, Pilihan_Divisi, Status_Pendaftaran) VALUES ($1, NULL, CURRENT_DATE, $2, 'Terdaftar') RETURNING Pendaftaran_ID",
+                    [$peserta_id, $pilihan_divisi]
+                );
+                if (!$res2) throw new Exception(pg_last_error($conn));
+                $pendaftaran_id = pg_fetch_result($res2, 0, 'pendaftaran_id');
+
+                $res3 = pg_query_params(
+                    $conn,
+                    "INSERT INTO Pembayaran (Pendaftaran_ID, Panitia_ID, Jumlah_Bayar, Status_Pembayaran, Tanggal_Bayar) VALUES ($1, NULL, 15000.00, 'Belum Lunas', NULL)",
+                    [$pendaftaran_id]
+                );
+                if (!$res3) throw new Exception(pg_last_error($conn));
+
+                pg_query($conn, "COMMIT");
+
+                // Otomatis login sebagai peserta yang baru mendaftar
+                session_regenerate_id(true);
+                $_SESSION['user_id']    = (int) $peserta_id;
+                $_SESSION['peserta_id'] = (int) $peserta_id;
+                $_SESSION['panitia_id'] = null;
+                $_SESSION['username']   = $new_username;
+                $_SESSION['nama']       = $nama;
+                $_SESSION['role']       = 'peserta';
+                $_SESSION['akun_baru']  = ['username' => $new_username, 'password' => $raw_password];
+
+                header("Location: index.php?pesan=berhasil_tambah");
+                exit;
+            } catch (Exception $e) {
+                pg_query($conn, "ROLLBACK");
+                $error = "Gagal mendaftar: " . $e->getMessage();
             }
-
-            $raw_password  = $nim . strtolower(substr($first_word, 0, 1));
-            $hash_password = password_hash($raw_password, PASSWORD_DEFAULT);
-
-            $res4 = pg_query_params(
-                $conn,
-                "INSERT INTO users (username, password, role, peserta_id) VALUES ($1, $2, 'peserta', $3) RETURNING user_id",
-                [$new_username, $hash_password, (int) $peserta_id]
-            );
-            if (!$res4) throw new Exception(pg_last_error($conn));
-            $new_user_id = pg_fetch_result($res4, 0, 'user_id');
-
-            pg_query($conn, "COMMIT");
-
-            // Otomatis login ke akun pribadi peserta yang baru dibuat
-            session_regenerate_id(true);
-            $_SESSION['user_id']    = (int) $new_user_id;
-            $_SESSION['username']   = $new_username;
-            $_SESSION['role']       = 'peserta';
-            $_SESSION['peserta_id'] = (int) $peserta_id;
-            $_SESSION['akun_baru']  = ['username' => $new_username, 'password' => $raw_password];
-
-            header("Location: index.php?pesan=berhasil_tambah");
-            exit;
-        } catch (Exception $e) {
-            pg_query($conn, "ROLLBACK");
-            $error = "Gagal mendaftar: " . $e->getMessage();
         }
     }
 }
 
-// --- 2A. UPDATE DATA PESERTA & DIVISI (Khusus Admin) ---
+// --- 2A. UPDATE DATA PESERTA & PENDAFTARAN (Khusus Panitia/Admin) ---
 if (isset($_POST['update_peserta'])) {
     if (!$is_admin) {
-        $error = "Akses ditolak: hanya admin yang dapat mengubah data pendaftar.";
+        $error = "Akses ditolak: hanya panitia/admin yang dapat mengubah data pendaftar.";
     } else {
-        $peserta_id     = (int) $_POST['peserta_id'];
-        $pendaftaran_id = (int) $_POST['pendaftaran_id'];
-        $nama           = $_POST['nama'];
-        $nim            = $_POST['nim'];
-        $email          = $_POST['email'];
-        $no_hp          = !empty($_POST['no_hp']) ? $_POST['no_hp'] : null;
-        $divisi_id      = (int) $_POST['divisi_id'];
+        $peserta_id         = (int) $_POST['peserta_id'];
+        $pendaftaran_id     = (int) $_POST['pendaftaran_id'];
+        $nama               = trim($_POST['nama'] ?? '');
+        $nim                = trim($_POST['nim'] ?? '');
+        $email              = trim($_POST['email'] ?? '');
+        $no_hp              = trim($_POST['no_hp'] ?? '');
+        $no_hp              = ($no_hp !== '') ? $no_hp : '-';
+        $pilihan_divisi     = $_POST['pilihan_divisi'] ?? '';
+        $status_pendaftaran = $_POST['status_pendaftaran'] ?? 'Terdaftar';
 
-        pg_query($conn, "BEGIN");
-        try {
-            $u1 = pg_query_params(
-                $conn,
-                "UPDATE Peserta SET Nama_Peserta = $1, NIM = $2, Email = $3, No_HP = $4 WHERE Peserta_ID = $5",
-                [$nama, $nim, $email, $no_hp, $peserta_id]
-            );
-            if (!$u1) throw new Exception(pg_last_error($conn));
-
-            $u2 = pg_query_params(
-                $conn,
-                "UPDATE Pendaftaran SET Divisi_ID = $1 WHERE Pendaftaran_ID = $2",
-                [$divisi_id, $pendaftaran_id]
-            );
-            if (!$u2) throw new Exception(pg_last_error($conn));
-
-            pg_query($conn, "COMMIT");
-            header("Location: index.php?page=daftar&pesan=berhasil_edit");
-            exit;
-        } catch (Exception $e) {
-            pg_query($conn, "ROLLBACK");
-            $error = "Gagal memperbarui data: " . $e->getMessage();
-        }
-    }
-}
-
-// --- 2B. PEMBAYARAN KOMITMEN OLEH PESERTA ---
-if (isset($_POST['bayar_peserta'])) {
-    if ($is_admin || empty($_SESSION['peserta_id'])) {
-        $error = "Akses ditolak: hanya peserta terdaftar yang dapat membayar tagihan sendiri.";
-    } else {
-        $nominal_bayar = $_POST['nominal_bayar'] ?? '';
-
-        if (!is_string($nominal_bayar) || !ctype_digit($nominal_bayar) || (int) $nominal_bayar !== 15000) {
-            $error = "Nominal pembayaran harus tepat Rp15.000.";
+        if (!in_array($pilihan_divisi, $daftar_divisi, true) || !in_array($status_pendaftaran, $daftar_status_pendaftaran, true)) {
+            $error = "Pilihan divisi atau status pendaftaran tidak valid.";
         } else {
-            $u_bayar = pg_query_params(
-                $conn,
-                "UPDATE Pembayaran
-                 SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = $1
-                 WHERE Pendaftaran_ID = (
-                     SELECT Pendaftaran_ID
-                     FROM Pendaftaran
-                     WHERE Peserta_ID = $2
-                     ORDER BY Pendaftaran_ID DESC
-                     LIMIT 1
-                 )
-                 AND Status_Pembayaran = 'Belum lunas'
-                 RETURNING Pembayaran_ID",
-                [date('Y-m-d'), (int) $_SESSION['peserta_id']]
-            );
+            pg_query($conn, "BEGIN");
+            try {
+                $u1 = pg_query_params(
+                    $conn,
+                    "UPDATE Peserta SET Nama_Peserta = $1, NIM = $2, Email = $3, No_HP = $4 WHERE Peserta_ID = $5",
+                    [$nama, $nim, $email, $no_hp, $peserta_id]
+                );
+                if (!$u1) throw new Exception(pg_last_error($conn));
 
-            if (!$u_bayar) {
-                $error = "Gagal memproses pembayaran: " . pg_last_error($conn);
-            } elseif (pg_num_rows($u_bayar) > 0) {
-                header("Location: index.php?pesan=berhasil_bayar_peserta");
+                $u2 = pg_query_params(
+                    $conn,
+                    "UPDATE Pendaftaran SET Pilihan_Divisi = $1, Status_Pendaftaran = $2 WHERE Pendaftaran_ID = $3",
+                    [$pilihan_divisi, $status_pendaftaran, $pendaftaran_id]
+                );
+                if (!$u2) throw new Exception(pg_last_error($conn));
+
+                pg_query($conn, "COMMIT");
+                header("Location: index.php?pesan=berhasil_edit");
                 exit;
-            } else {
-                $error = "Tagihan pembayaran tidak ditemukan atau sudah lunas.";
+            } catch (Exception $e) {
+                pg_query($conn, "ROLLBACK");
+                $error = "Gagal memperbarui data: " . $e->getMessage();
             }
         }
     }
 }
 
-// --- 2C. UPDATE PELUNASAN PEMBAYARAN (Khusus Admin) ---
+// --- 2B. VERIFIKASI PELUNASAN PEMBAYARAN (Khusus Panitia/Admin) ---
 if (isset($_GET['lunasi'])) {
     if (!$is_admin) {
-        $error = "Akses ditolak: hanya admin yang dapat memproses pelunasan.";
+        $error = "Akses ditolak: hanya panitia/admin yang dapat memverifikasi pelunasan.";
     } else {
         $pembayaran_id = (int) $_GET['lunasi'];
-        $tgl_sekarang  = date('Y-m-d');
+        $panitia_id    = (int) $_SESSION['panitia_id'];
 
         $u_lunas = pg_query_params(
             $conn,
-            "UPDATE Pembayaran SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = $1 WHERE Pembayaran_ID = $2",
-            [$tgl_sekarang, $pembayaran_id]
+            "UPDATE Pembayaran SET Status_Pembayaran = 'Lunas', Tanggal_Bayar = CURRENT_DATE, Panitia_ID = $1 WHERE Pembayaran_ID = $2",
+            [$panitia_id, $pembayaran_id]
         );
         if ($u_lunas) {
-            header("Location: index.php?page=daftar&pesan=berhasil_lunas");
+            header("Location: index.php?pesan=berhasil_lunas");
             exit;
         } else {
             $error = "Gagal memproses pelunasan: " . pg_last_error($conn);
@@ -195,74 +166,99 @@ if (isset($_GET['lunasi'])) {
     }
 }
 
-// --- 3. DELETE: Hapus Data Pendaftaran (Khusus Admin) ---
-if (isset($_GET['hapus'])) {
-    if (!$is_admin) {
-        $error = "Akses ditolak: hanya admin yang dapat menghapus data pendaftar.";
+// --- 2C. KONFIRMASI BAYAR OLEH PESERTA (Status -> Menunggu Verifikasi) ---
+if (isset($_POST['bayar_komitmen'])) {
+    if (!$is_logged_in || $is_admin || empty($_SESSION['peserta_id'])) {
+        $error = "Akses ditolak: hanya peserta yang dapat melakukan pembayaran ini.";
     } else {
-        $peserta_id = (int) $_GET['hapus'];
+        $peserta_id    = (int) $_SESSION['peserta_id'];
+        $raw_nominal   = str_replace(['.', ',', 'Rp', ' '], '', $_POST['nominal_bayar'] ?? '');
+        $nominal_bayar = is_numeric($raw_nominal) ? (float) $raw_nominal : 0;
 
-        pg_query($conn, "BEGIN");
-        try {
-            $res = pg_query_params($conn, "SELECT Pendaftaran_ID FROM Pendaftaran WHERE Peserta_ID = $1", [$peserta_id]);
-            if ($row = pg_fetch_assoc($res)) {
-                $pendaftaran_id = $row['pendaftaran_id'];
-                pg_query_params($conn, "DELETE FROM Pembayaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
-                pg_query_params($conn, "DELETE FROM Pendaftaran WHERE Pendaftaran_ID = $1", [$pendaftaran_id]);
+        $cek_tagihan = pg_query_params(
+            $conn,
+            "SELECT pb.Pembayaran_ID, pb.Jumlah_Bayar, pb.Status_Pembayaran
+             FROM Pembayaran pb
+             JOIN Pendaftaran pd ON pb.Pendaftaran_ID = pd.Pendaftaran_ID
+             WHERE pd.Peserta_ID = $1
+             LIMIT 1",
+            [$peserta_id]
+        );
+        $tagihan = $cek_tagihan ? pg_fetch_assoc($cek_tagihan) : null;
+
+        if (!$tagihan) {
+            $error = "Data tagihan tidak ditemukan.";
+        } elseif ($tagihan['status_pembayaran'] !== 'Belum Lunas') {
+            $error = "Tagihan ini sudah dibayar atau sedang menunggu verifikasi.";
+        } elseif ($nominal_bayar !== (float) $tagihan['jumlah_bayar']) {
+            $error = "Nominal pembayaran harus sesuai tagihan komitmen sebesar Rp" . number_format($tagihan['jumlah_bayar'], 0, ',', '.') . ".";
+        } else {
+            $u_bayar = pg_query_params(
+                $conn,
+                "UPDATE Pembayaran SET Status_Pembayaran = 'Menunggu Verifikasi' WHERE Pembayaran_ID = $1",
+                [(int) $tagihan['pembayaran_id']]
+            );
+            if ($u_bayar) {
+                header("Location: index.php?pesan=berhasil_bayar");
+                exit;
+            } else {
+                $error = "Gagal mengirim pembayaran: " . pg_last_error($conn);
             }
-            pg_query_params($conn, "DELETE FROM users WHERE peserta_id = $1", [$peserta_id]);
-            pg_query_params($conn, "DELETE FROM Peserta WHERE Peserta_ID = $1", [$peserta_id]);
-
-            pg_query($conn, "COMMIT");
-            header("Location: index.php?page=daftar&pesan=berhasil_hapus");
-            exit;
-        } catch (Exception $e) {
-            pg_query($conn, "ROLLBACK");
-            $error = "Gagal menghapus data: " . $e->getMessage();
         }
     }
 }
 
-// --- MENANGKAP NOTIFIKASI STATUS DARI URL ---
+// --- 3. DELETE: Hapus Data Peserta (ON DELETE CASCADE) (Khusus Panitia/Admin) ---
+if (isset($_GET['hapus'])) {
+    if (!$is_admin) {
+        $error = "Akses ditolak: hanya panitia/admin yang dapat menghapus data pendaftar.";
+    } else {
+        $peserta_id = (int) $_GET['hapus'];
+        $del = pg_query_params($conn, "DELETE FROM Peserta WHERE Peserta_ID = $1", [$peserta_id]);
+        if ($del) {
+            header("Location: index.php?pesan=berhasil_hapus");
+            exit;
+        } else {
+            $error = "Gagal menghapus data: " . pg_last_error($conn);
+        }
+    }
+}
+
+// --- NOTIFIKASI STATUS & POP-UP AKUN BARU ---
 $pesan_sukses = "";
 if (isset($_GET['pesan'])) {
     switch ($_GET['pesan']) {
         case 'berhasil_tambah':
             $pesan_sukses = "Pendaftaran berhasil ditambahkan dan tagihan komitmen Rp15.000 telah dibuat.";
-            if (!empty($_SESSION['akun_baru'])) {
-                $akun_baru = $_SESSION['akun_baru'];
-                $pesan_sukses .= " Akun Anda otomatis aktif — Username: " . $akun_baru['username'] . " | Password: " . $akun_baru['password'];
-                unset($_SESSION['akun_baru']);
-            }
             break;
         case 'berhasil_edit':
             $pesan_sukses = "Data berhasil diupdate.";
             break;
         case 'berhasil_lunas':
-            $pesan_sukses = "Pelunasan berhasil dicatat.";
+            $pesan_sukses = "Pembayaran berhasil diverifikasi menjadi Lunas.";
             break;
-        case 'berhasil_bayar_peserta':
-            $pesan_sukses = "Pembayaran Rp15.000 berhasil dicatat. Status pembayaran Anda sekarang Lunas.";
+        case 'berhasil_bayar':
+            $pesan_sukses = "Pembayaran Rp15.000 telah dikirim dan berstatus Menunggu Verifikasi panitia.";
             break;
         case 'berhasil_hapus':
-            $pesan_sukses = "Data berhasil dihapus.";
+            $pesan_sukses = "Data peserta berhasil dihapus.";
             break;
     }
 }
 
-// --- 4. READ: Ambil Daftar Divisi & Gabungan Pendaftar ---
-$res_divisi = pg_query($conn, "SELECT * FROM Divisi ORDER BY Nama_Divisi ASC");
-$daftar_divisi = [];
-while ($d = pg_fetch_assoc($res_divisi)) {
-    $daftar_divisi[] = $d;
+$akun_baru_popup = null;
+if (!empty($_SESSION['akun_baru'])) {
+    $akun_baru_popup = $_SESSION['akun_baru'];
+    unset($_SESSION['akun_baru']);
 }
 
+// --- 4. READ: Data Pendaftar (Admin) / Data Diri Sendiri (Peserta) ---
 $filter_nim    = trim($_GET['filter_nim'] ?? '');
-$filter_divisi = isset($_GET['filter_divisi']) && $_GET['filter_divisi'] !== '' ? (int) $_GET['filter_divisi'] : 0;
+$filter_divisi = $_GET['filter_divisi'] ?? '';
 $filter_status = $_GET['filter_status'] ?? '';
 
 $data_pendaftar = null;
-if ($is_admin && $page === 'daftar') {
+if ($is_admin) {
     $where  = [];
     $params = [];
 
@@ -270,11 +266,11 @@ if ($is_admin && $page === 'daftar') {
         $params[] = '%' . $filter_nim . '%';
         $where[]  = "p.NIM ILIKE $" . count($params);
     }
-    if ($filter_divisi > 0) {
+    if (in_array($filter_divisi, $daftar_divisi, true)) {
         $params[] = $filter_divisi;
-        $where[]  = "pd.Divisi_ID = $" . count($params);
+        $where[]  = "pd.Pilihan_Divisi = $" . count($params);
     }
-    if ($filter_status === 'Lunas' || $filter_status === 'Belum lunas') {
+    if (in_array($filter_status, $daftar_status_pembayaran, true)) {
         $params[] = $filter_status;
         $where[]  = "pb.Status_Pembayaran = $" . count($params);
     }
@@ -282,14 +278,14 @@ if ($is_admin && $page === 'daftar') {
     $where_sql = !empty($where) ? "WHERE " . implode(" AND ", $where) : "";
 
     $query_read = "SELECT 
-                    p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP,
-                    pd.Pendaftaran_ID, pd.Divisi_ID, pd.Tanggal_Daftar,
-                    d.Nama_Divisi,
-                    pb.Pembayaran_ID, pb.Jumlah_Bayar, pb.Status_Pembayaran, pb.Tanggal_Bayar
+                    p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP, p.Username,
+                    pd.Pendaftaran_ID, pd.Tanggal_Daftar, pd.Pilihan_Divisi, pd.Status_Pendaftaran,
+                    pb.Pembayaran_ID, pb.Jumlah_Bayar, pb.Status_Pembayaran, pb.Tanggal_Bayar,
+                    pn.Nama_Panitia AS verifikator
                    FROM Peserta p
                    JOIN Pendaftaran pd ON p.Peserta_ID = pd.Peserta_ID
-                   JOIN Divisi d ON pd.Divisi_ID = d.Divisi_ID
                    JOIN Pembayaran pb ON pd.Pendaftaran_ID = pb.Pendaftaran_ID
+                   LEFT JOIN Panitia pn ON pb.Panitia_ID = pn.Panitia_ID
                    $where_sql
                    ORDER BY p.Peserta_ID DESC";
     $data_pendaftar = !empty($params)
@@ -298,23 +294,19 @@ if ($is_admin && $page === 'daftar') {
 }
 
 $data_saya = null;
-if (!$is_admin && !empty($_SESSION['peserta_id'])) {
+if ($is_logged_in && !$is_admin && !empty($_SESSION['peserta_id'])) {
     $query_saya = "SELECT 
-                    p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP,
-                    pd.Tanggal_Daftar,
-                    d.Nama_Divisi,
+                    p.Peserta_ID, p.Nama_Peserta, p.NIM, p.Email, p.No_HP, p.Username,
+                    pd.Tanggal_Daftar, pd.Pilihan_Divisi, pd.Status_Pendaftaran,
                     pb.Jumlah_Bayar, pb.Status_Pembayaran, pb.Tanggal_Bayar
                    FROM Peserta p
                    JOIN Pendaftaran pd ON p.Peserta_ID = pd.Peserta_ID
-                   JOIN Divisi d ON pd.Divisi_ID = d.Divisi_ID
                    JOIN Pembayaran pb ON pd.Pendaftaran_ID = pb.Pendaftaran_ID
                    WHERE p.Peserta_ID = $1
                    LIMIT 1";
     $res_saya = pg_query_params($conn, $query_saya, [(int) $_SESSION['peserta_id']]);
     if ($res_saya && ($row_saya = pg_fetch_assoc($res_saya))) {
         $data_saya = $row_saya;
-    } else {
-        unset($_SESSION['peserta_id']);
     }
 }
 ?>
@@ -323,7 +315,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>CRUD Pendaftaran & Pembayaran - Korpus Institute 2026</title>
+    <title>Pendaftaran & Pembayaran - Korpus Institute 2026</title>
     <script>
         (function() {
             if (localStorage.getItem('korpus_theme') === 'dark') {
@@ -384,8 +376,8 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         body {
             font-family: 'SF Pro Display', 'SF Pro Text', 'SF Pro', -apple-system, 'Segoe UI', system-ui, sans-serif;
             margin: 0 auto;
-            padding: 32px 24px;
-            max-width: 1360px;
+            padding: 28px 20px;
+            max-width: 1440px;
             background: var(--bg);
             color: var(--text);
             transition: background 0.25s ease, color 0.25s ease;
@@ -421,9 +413,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             font-weight: 700;
             box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
         }
-        .theme-toggle:hover {
-            background: var(--surface-hover);
-        }
+        .theme-toggle:hover { background: var(--surface-hover); }
         .theme-toggle:active {
             box-shadow: inset 3px 3px 6px var(--shadow-dark), inset -3px -3px 6px var(--shadow-light);
         }
@@ -453,10 +443,8 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             background: var(--primary);
             color: var(--primary-text);
         }
-        .btn-logout {
+        .btn-logout, .btn-back-login {
             text-decoration: none;
-            background: var(--danger);
-            color: #EAF4FB;
             padding: 10px 16px;
             border-radius: 14px;
             font-size: 13px;
@@ -464,8 +452,20 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
             transition: transform 0.15s ease, background 0.15s ease;
         }
+        .btn-logout {
+            background: var(--danger);
+            color: #EAF4FB;
+        }
         .btn-logout:hover {
             background: var(--danger-hover);
+            transform: translateY(-1px);
+        }
+        .btn-back-login {
+            background: var(--bg);
+            color: var(--text);
+        }
+        .btn-back-login:hover {
+            background: var(--surface-hover);
             transform: translateY(-1px);
         }
 
@@ -570,9 +570,9 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             background: var(--bg);
         }
         th, td {
-            padding: 13px 12px;
+            padding: 12px 10px;
             text-align: left;
-            font-size: 14px;
+            font-size: 13.5px;
             border-bottom: 1px solid var(--border-subtle);
         }
         th {
@@ -584,7 +584,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         th:first-child { border-top-left-radius: 12px; }
         th:last-child { border-top-right-radius: 12px; }
         tbody tr:hover { background: var(--row-hover); }
-        td:nth-child(5), td:nth-child(7), td:nth-child(8), td:nth-child(9) { white-space: nowrap; }
+        td:nth-child(5), td:nth-child(7), td:nth-child(8) { white-space: nowrap; }
         td small { color: var(--text-muted); }
         .empty-row {
             text-align: center;
@@ -616,18 +616,40 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             box-shadow: inset 2px 2px 5px var(--shadow-dark), inset -2px -2px 5px var(--shadow-light);
             border: 1px solid var(--badge-belum-border);
         }
+        .badge-menunggu {
+            background: var(--bg);
+            color: #b45309;
+            padding: 5px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            display: inline-block;
+            box-shadow: inset 2px 2px 5px var(--shadow-dark), inset -2px -2px 5px var(--shadow-light);
+            border: 1px solid rgba(180, 83, 9, 0.35);
+        }
+        [data-theme="dark"] .badge-menunggu {
+            color: #fbbf24;
+            border-color: rgba(251, 191, 36, 0.4);
+        }
 
         /* Action Buttons */
+        .aksi-wrap {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
         .btn-aksi {
             text-decoration: none;
-            padding: 7px 12px;
+            padding: 7px 11px;
             border-radius: 10px;
             font-size: 12px;
             font-weight: 700;
             border: none;
             cursor: pointer;
             display: inline-block;
-            margin: 2px 4px 2px 0;
+            margin: 0;
+            white-space: nowrap;
             transition: transform 0.15s ease, box-shadow 0.15s ease;
         }
         .btn-edit {
@@ -648,35 +670,6 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             box-shadow: 3px 3px 6px var(--shadow-dark), -3px -3px 6px var(--shadow-light);
         }
         .btn-hapus:hover { background: var(--danger-hover); transform: translateY(-1px); }
-
-        /* Styling Navigasi */
-        .nav-bar {
-            display: inline-flex;
-            gap: 12px;
-            margin-bottom: 24px;
-            padding: 8px;
-            border-radius: 16px;
-            background: var(--bg);
-            box-shadow: inset 4px 4px 8px var(--shadow-dark), inset -4px -4px 8px var(--shadow-light);
-        }
-        .nav-link {
-            text-decoration: none;
-            padding: 10px 20px;
-            border-radius: 12px;
-            font-size: 14px;
-            font-weight: 700;
-            color: var(--text);
-            background: var(--bg);
-            box-shadow: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
-            transition: all 0.2s ease;
-        }
-        .nav-link:hover { color: var(--primary-hover); transform: translateY(-1px); }
-        .nav-link.active {
-            background: var(--primary);
-            color: var(--primary-text);
-            box-shadow: inset 3px 3px 6px var(--primary-shadow-dark), inset -3px -3px 6px var(--primary-shadow-light);
-            transform: none;
-        }
 
         /* Styling Kotak Notifikasi */
         .alert-sukses {
@@ -713,7 +706,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         }
         .close-alert:hover { background: none; opacity: 0.7; transform: none; }
 
-        /* Styling Modal Pop-up Edit */
+        /* Styling Modal Pop-up */
         .modal {
             display: none;
             position: fixed;
@@ -750,7 +743,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         }
         .btn-batal:hover { background: var(--surface-hover); }
 
-        /* Kartu Data Diri Peserta */
+        /* Kartu Data Diri Peserta & Info Akun */
         .detail-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -775,22 +768,14 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             color: var(--text);
             word-break: break-word;
         }
-        .payment-form {
-            display: grid;
-            grid-template-columns: minmax(180px, 1fr) auto;
-            gap: 12px;
-            align-items: end;
-            max-width: 520px;
-            margin-top: 20px;
-        }
-        .payment-form label {
-            display: block;
-            font-size: 13px;
-            font-weight: 700;
-            margin-bottom: 6px;
-        }
-        @media (max-width: 520px) {
-            .payment-form { grid-template-columns: 1fr; }
+        .cred-box {
+            background: var(--bg);
+            padding: 14px 16px;
+            border-radius: 14px;
+            margin: 12px 0;
+            box-shadow: inset 3px 3px 7px var(--shadow-dark), inset -3px -3px 7px var(--shadow-light);
+            font-size: 14px;
+            line-height: 1.8;
         }
     </style>
 </head>
@@ -799,12 +784,17 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
 <div class="top-bar">
     <h2>Pendaftaran Korpus Institute 2026</h2>
     <div class="top-actions">
-        <span class="user-badge">
-            <?= htmlspecialchars($_SESSION['username']) ?>
-            <span class="user-role"><?= htmlspecialchars($_SESSION['role']) ?></span>
-        </span>
-        <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleTheme()">🌙 Dark Mode</button>
-        <a href="logout.php" class="btn-logout" onclick="return confirm('Yakin ingin logout?')">Logout</a>
+        <?php if ($is_logged_in): ?>
+            <span class="user-badge">
+                <?= htmlspecialchars($_SESSION['username']) ?>
+                <span class="user-role"><?= htmlspecialchars($_SESSION['role']) ?></span>
+            </span>
+            <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleTheme()">🌙 Dark Mode</button>
+            <a href="logout.php" class="btn-logout" onclick="return confirm('Yakin ingin logout?')">Logout</a>
+        <?php else: ?>
+            <button type="button" class="theme-toggle" id="themeToggle" onclick="toggleTheme()">🌙 Dark Mode</button>
+            <a href="login.php" class="btn-back-login">Login</a>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -819,20 +809,19 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
     <div class="alert-error"><b>Error:</b> <?= htmlspecialchars($error) ?></div>
 <?php endif; ?>
 
-<?php if ($page === 'tambah'): ?>
-<?php if (empty($_SESSION['peserta_id'])): ?>
-<!-- FORM CREATE (Khusus akun peserta baru sebelum terdaftar) -->
+<?php if (!$is_logged_in): ?>
+<!-- FORM CREATE (Khusus Peserta Baru) -->
 <div class="card">
     <h3>Form Registrasi Peserta Baru</h3>
-    <form method="POST" action="index.php" class="form-grid" autocomplete="off">
+    <form method="POST" action="index.php?mode=daftar" class="form-grid" autocomplete="off">
         <input type="text" name="nama" placeholder="Nama Lengkap" autocomplete="off" required>
         <input type="text" name="nim" placeholder="NIM (maks 11 karakter)" maxlength="11" autocomplete="off" required>
         <input type="email" name="email" placeholder="Email" autocomplete="off" required>
         <input type="text" name="no_hp" placeholder="No. HP (Opsional)" autocomplete="off">
-        <select name="divisi_id" required>
+        <select name="pilihan_divisi" required>
             <option value="">-- Pilih Divisi --</option>
             <?php foreach ($daftar_divisi as $div): ?>
-                <option value="<?= $div['divisi_id'] ?>"><?= htmlspecialchars($div['nama_divisi']) ?></option>
+                <option value="<?= htmlspecialchars($div) ?>"><?= htmlspecialchars($div) ?></option>
             <?php endforeach; ?>
         </select>
         <button type="submit" name="tambah">Daftar</button>
@@ -840,7 +829,7 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
 </div>
 <?php endif; ?>
 
-<?php if (!$is_admin && $data_saya): ?>
+<?php if ($is_logged_in && !$is_admin && $data_saya): ?>
 <!-- DATA PENDAFTARAN MILIK PESERTA SENDIRI -->
 <div class="card">
     <h3>Data Pendaftaran Saya</h3>
@@ -848,6 +837,10 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         <div class="detail-item">
             <span class="detail-label">Nama Lengkap</span>
             <span class="detail-value"><?= htmlspecialchars($data_saya['nama_peserta']) ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Username Akun</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['username']) ?></span>
         </div>
         <div class="detail-item">
             <span class="detail-label">NIM</span>
@@ -863,11 +856,15 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         </div>
         <div class="detail-item">
             <span class="detail-label">Divisi Pilihan</span>
-            <span class="detail-value"><?= htmlspecialchars($data_saya['nama_divisi']) ?></span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['pilihan_divisi']) ?></span>
         </div>
         <div class="detail-item">
             <span class="detail-label">Tanggal Daftar</span>
             <span class="detail-value"><?= htmlspecialchars($data_saya['tanggal_daftar'] ?? '-') ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Status Pendaftaran</span>
+            <span class="detail-value"><?= htmlspecialchars($data_saya['status_pendaftaran']) ?></span>
         </div>
         <div class="detail-item">
             <span class="detail-label">Tagihan Komitmen</span>
@@ -876,10 +873,12 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
         <div class="detail-item">
             <span class="detail-label">Status Pembayaran</span>
             <span class="detail-value">
-                <?php if ($data_saya['status_pembayaran'] == 'Lunas'): ?>
+                <?php if ($data_saya['status_pembayaran'] === 'Lunas'): ?>
                     <span class="badge-lunas">Lunas</span>
+                <?php elseif ($data_saya['status_pembayaran'] === 'Menunggu Verifikasi'): ?>
+                    <span class="badge-menunggu">Menunggu Verifikasi</span>
                 <?php else: ?>
-                    <span class="badge-belum">Belum lunas</span>
+                    <span class="badge-belum"><?= htmlspecialchars($data_saya['status_pembayaran']) ?></span>
                 <?php endif; ?>
             </span>
         </div>
@@ -887,43 +886,69 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             <span class="detail-label">Tanggal Bayar</span>
             <span class="detail-value"><?= htmlspecialchars($data_saya['tanggal_bayar'] ?? '-') ?></span>
         </div>
-    </div>
-    <?php if ($data_saya['status_pembayaran'] !== 'Lunas'): ?>
-    <form method="POST" action="index.php" class="payment-form">
-        <div>
-            <label for="nominal_bayar">Nominal pembayaran (Rp)</label>
-            <input type="number" id="nominal_bayar" name="nominal_bayar" min="15000" max="15000" step="1" value="15000" required>
+        <div class="detail-item">
+            <span class="detail-label">Bayar Uang Komitmen (Rp15.000)</span>
+            <span class="detail-value">
+                <?php if ($data_saya['status_pembayaran'] === 'Belum Lunas'): ?>
+                    <form method="POST" action="index.php" autocomplete="off" style="display: flex; gap: 8px; margin: 4px 0 0; align-items: center;">
+                        <input type="number" name="nominal_bayar" placeholder="Nominal (15000)" min="1" step="1" autocomplete="off" required style="padding: 9px 12px; font-size: 13px;">
+                        <button type="submit" name="bayar_komitmen" style="padding: 9px 14px; font-size: 13px; white-space: nowrap;" onclick="return confirm('Kirim pembayaran uang komitmen? Status akan berubah menjadi Menunggu Verifikasi panitia.')">Bayar</button>
+                    </form>
+                <?php elseif ($data_saya['status_pembayaran'] === 'Menunggu Verifikasi'): ?>
+                    <span style="font-size: 13px; color: var(--text-muted);">Menunggu verifikasi panitia</span>
+                <?php else: ?>
+                    <span style="font-size: 13px; color: var(--primary);">Pembayaran sudah terverifikasi</span>
+                <?php endif; ?>
+            </span>
         </div>
-        <button type="submit" name="bayar_peserta">Bayar Rp15.000</button>
-    </form>
-    <?php endif; ?>
+    </div>
 </div>
 <?php endif; ?>
+
+<?php if ($akun_baru_popup): ?>
+<!-- POP-UP INFORMASI AKUN BARU SETELAH MENDAFTAR -->
+<div id="modalAkunBaru" class="modal" style="display: block;">
+    <div class="modal-content">
+        <h3>Akun Peserta Berhasil Dibuat</h3>
+        <p style="font-size: 14px; color: var(--text-muted); margin-top: 0;">
+            Simpan informasi akun berikut untuk login kembali mengecek status pendaftaran dan pembayaran Anda:
+        </p>
+        <div class="cred-box">
+            <div><b>Username:</b> <?= htmlspecialchars($akun_baru_popup['username']) ?></div>
+            <div><b>Password:</b> <?= htmlspecialchars($akun_baru_popup['password']) ?></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" onclick="tutupModal('modalAkunBaru')">Mengerti</button>
+        </div>
+    </div>
+</div>
 <?php endif; ?>
 
-<?php if ($is_admin && $page === 'daftar'): ?>
-<!-- TABEL READ, UPDATE, DELETE (Khusus Admin) -->
+<?php if ($is_admin): ?>
+<!-- TABEL READ, UPDATE, DELETE (Khusus Panitia/Admin) -->
 <div class="card">
     <h3>Daftar Peserta & Status Pembayaran Komitmen</h3>
     <form method="GET" action="index.php" class="filter-bar" autocomplete="off">
-        <input type="hidden" name="page" value="daftar">
         <input type="text" name="filter_nim" placeholder="Cari berdasarkan NIM..." value="<?= htmlspecialchars($filter_nim) ?>" autocomplete="off">
         <select name="filter_divisi">
             <option value="">-- Semua Divisi --</option>
             <?php foreach ($daftar_divisi as $div): ?>
-                <option value="<?= $div['divisi_id'] ?>" <?= $filter_divisi === (int)$div['divisi_id'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($div['nama_divisi']) ?>
+                <option value="<?= htmlspecialchars($div) ?>" <?= $filter_divisi === $div ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($div) ?>
                 </option>
             <?php endforeach; ?>
         </select>
         <select name="filter_status">
             <option value="">-- Semua Status --</option>
-            <option value="Lunas" <?= $filter_status === 'Lunas' ? 'selected' : '' ?>>Lunas</option>
-            <option value="Belum lunas" <?= $filter_status === 'Belum lunas' ? 'selected' : '' ?>>Belum lunas</option>
+            <?php foreach ($daftar_status_pembayaran as $st): ?>
+                <option value="<?= htmlspecialchars($st) ?>" <?= $filter_status === $st ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($st) ?>
+                </option>
+            <?php endforeach; ?>
         </select>
         <div class="filter-actions">
             <button type="submit">Filter</button>
-            <a href="index.php?page=daftar" class="btn-reset">Reset</a>
+            <a href="index.php" class="btn-reset">Reset</a>
         </div>
     </form>
     <div class="table-wrap">
@@ -938,15 +963,16 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
                 <th>Tagihan</th>
                 <th>Status</th>
                 <th>Tgl Bayar</th>
+                <th>Verifikator</th>
                 <th>Aksi</th>
             </tr>
         </thead>
         <tbody>
-            <?php if (pg_num_rows($data_pendaftar) === 0): ?>
+            <?php if (!$data_pendaftar || pg_num_rows($data_pendaftar) === 0): ?>
             <tr>
-                <td colspan="9" class="empty-row">Tidak ada data pendaftar yang sesuai dengan filter.</td>
+                <td colspan="10" class="empty-row">Tidak ada data pendaftar yang sesuai dengan filter.</td>
             </tr>
-            <?php endif; ?>
+            <?php else: ?>
             <?php $no = 1; while ($row = pg_fetch_assoc($data_pendaftar)): ?>
             <tr>
                 <td><?= $no++ ?></td>
@@ -955,47 +981,57 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
                     <small><?= htmlspecialchars($row['email']) ?> | <?= htmlspecialchars($row['no_hp'] ?? '-') ?></small>
                 </td>
                 <td><?= htmlspecialchars($row['nim']) ?></td>
-                <td><b><?= htmlspecialchars($row['nama_divisi']) ?></b></td>
+                <td>
+                    <b><?= htmlspecialchars($row['pilihan_divisi']) ?></b><br>
+                    <small><?= htmlspecialchars($row['status_pendaftaran']) ?></small>
+                </td>
                 <td><?= htmlspecialchars($row['tanggal_daftar'] ?? '-') ?></td>
                 <td>Rp<?= number_format($row['jumlah_bayar'], 0, ',', '.') ?></td>
                 <td>
-                    <?php if ($row['status_pembayaran'] == 'Lunas'): ?>
+                    <?php if ($row['status_pembayaran'] === 'Lunas'): ?>
                         <span class="badge-lunas">Lunas</span>
+                    <?php elseif ($row['status_pembayaran'] === 'Menunggu Verifikasi'): ?>
+                        <span class="badge-menunggu">Menunggu Verifikasi</span>
                     <?php else: ?>
-                        <span class="badge-belum">Belum lunas</span>
+                        <span class="badge-belum"><?= htmlspecialchars($row['status_pembayaran']) ?></span>
                     <?php endif; ?>
                 </td>
-                <td><?= $row['tanggal_bayar'] ?? '-' ?></td>
+                <td><?= htmlspecialchars($row['tanggal_bayar'] ?? '-') ?></td>
+                <td><?= htmlspecialchars($row['verifikator'] ?? '-') ?></td>
                 <td>
-                    <button type="button" class="btn-aksi btn-edit" 
-                        onclick="bukaModalEdit(
-                            '<?= $row['peserta_id'] ?>',
-                            '<?= $row['pendaftaran_id'] ?>',
-                            '<?= htmlspecialchars($row['nama_peserta'], ENT_QUOTES) ?>',
-                            '<?= htmlspecialchars($row['nim'], ENT_QUOTES) ?>',
-                            '<?= htmlspecialchars($row['email'], ENT_QUOTES) ?>',
-                            '<?= htmlspecialchars($row['no_hp'] ?? '', ENT_QUOTES) ?>',
-                            '<?= $row['divisi_id'] ?>'
-                        )">Edit</button>
+                    <div class="aksi-wrap">
+                        <button type="button" class="btn-aksi btn-edit" 
+                            onclick="bukaModalEdit(
+                                '<?= $row['peserta_id'] ?>',
+                                '<?= $row['pendaftaran_id'] ?>',
+                                '<?= htmlspecialchars($row['nama_peserta'], ENT_QUOTES) ?>',
+                                '<?= htmlspecialchars($row['nim'], ENT_QUOTES) ?>',
+                                '<?= htmlspecialchars($row['email'], ENT_QUOTES) ?>',
+                                '<?= htmlspecialchars($row['no_hp'] ?? '', ENT_QUOTES) ?>',
+                                '<?= htmlspecialchars($row['pilihan_divisi'], ENT_QUOTES) ?>',
+                                '<?= htmlspecialchars($row['status_pendaftaran'], ENT_QUOTES) ?>'
+                            )">Edit</button>
 
-                    <?php if ($row['status_pembayaran'] != 'Lunas'): ?>
-                        <a class="btn-aksi btn-lunas" href="?page=daftar&lunasi=<?= $row['pembayaran_id'] ?>" onclick="return confirm('Konfirmasi pelunasan Rp<?= number_format($row['jumlah_bayar'], 0, ',', '.') ?>?')">Lunasi</a>
-                    <?php endif; ?>
+                        <?php if ($row['status_pembayaran'] !== 'Lunas'): ?>
+                            <a class="btn-aksi btn-lunas" href="?lunasi=<?= $row['pembayaran_id'] ?>" onclick="return confirm('Verifikasi pembayaran Rp<?= number_format($row['jumlah_bayar'], 0, ',', '.') ?> menjadi Lunas?')">Verifikasi Pembayaran</a>
+                        <?php endif; ?>
 
-                    <a class="btn-aksi btn-hapus" href="?page=daftar&hapus=<?= $row['peserta_id'] ?>" onclick="return confirm('Hapus peserta ini beserta data pendaftaran & pembayarannya?')">Hapus</a>
+                        <a class="btn-aksi btn-hapus" href="?hapus=<?= $row['peserta_id'] ?>" onclick="return confirm('Hapus peserta ini beserta data pendaftaran & pembayarannya?')">Hapus</a>
+                    </div>
                 </td>
             </tr>
             <?php endwhile; ?>
+            <?php endif; ?>
         </tbody>
     </table>
     </div>
 </div>
 
-<!-- MODAL POP-UP EDIT DATA PESERTA & DIVISI -->
+<!-- MODAL POP-UP EDIT DATA PESERTA & PENDAFTARAN -->
 <div id="modalEdit" class="modal">
     <div class="modal-content">
-        <h3>Edit Data Peserta & Divisi</h3>
-        <form method="POST" action="index.php?page=daftar" autocomplete="off">
+        <h3>Edit Data Peserta & Pendaftaran</h3>
+        <form method="POST" action="index.php" autocomplete="off">
             <input type="hidden" name="peserta_id" id="edit_peserta_id">
             <input type="hidden" name="pendaftaran_id" id="edit_pendaftaran_id">
 
@@ -1012,9 +1048,16 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
             <input type="text" name="no_hp" id="edit_no_hp" autocomplete="off">
 
             <label>Divisi Pilihan</label>
-            <select name="divisi_id" id="edit_divisi_id" required>
+            <select name="pilihan_divisi" id="edit_pilihan_divisi" required>
                 <?php foreach ($daftar_divisi as $div): ?>
-                    <option value="<?= $div['divisi_id'] ?>"><?= htmlspecialchars($div['nama_divisi']) ?></option>
+                    <option value="<?= htmlspecialchars($div) ?>"><?= htmlspecialchars($div) ?></option>
+                <?php endforeach; ?>
+            </select>
+
+            <label>Status Pendaftaran</label>
+            <select name="status_pendaftaran" id="edit_status_pendaftaran" required>
+                <?php foreach ($daftar_status_pendaftaran as $stp): ?>
+                    <option value="<?= htmlspecialchars($stp) ?>"><?= htmlspecialchars($stp) ?></option>
                 <?php endforeach; ?>
             </select>
 
@@ -1027,30 +1070,32 @@ if (!$is_admin && !empty($_SESSION['peserta_id'])) {
 </div>
 
 <script>
-function bukaModalEdit(pesertaId, pendaftaranId, nama, nim, email, noHp, divisiId) {
+function bukaModalEdit(pesertaId, pendaftaranId, nama, nim, email, noHp, pilihanDivisi, statusPendaftaran) {
     document.getElementById('edit_peserta_id').value = pesertaId;
     document.getElementById('edit_pendaftaran_id').value = pendaftaranId;
     document.getElementById('edit_nama').value = nama;
     document.getElementById('edit_nim').value = nim;
     document.getElementById('edit_email').value = email;
     document.getElementById('edit_no_hp').value = noHp;
-    document.getElementById('edit_divisi_id').value = divisiId;
+    document.getElementById('edit_pilihan_divisi').value = pilihanDivisi;
+    document.getElementById('edit_status_pendaftaran').value = statusPendaftaran;
     document.getElementById('modalEdit').style.display = 'block';
-}
-
-function tutupModal(idModal) {
-    document.getElementById(idModal).style.display = 'none';
-}
-
-window.onclick = function(event) {
-    if (event.target.classList.contains('modal')) {
-        event.target.style.display = 'none';
-    }
 }
 </script>
 <?php endif; ?>
 
 <script>
+function tutupModal(idModal) {
+    var el = document.getElementById(idModal);
+    if (el) el.style.display = 'none';
+}
+
+window.onclick = function(event) {
+    if (event.target.classList && event.target.classList.contains('modal')) {
+        event.target.style.display = 'none';
+    }
+}
+
 function updateThemeButton() {
     var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     var btn = document.getElementById('themeToggle');

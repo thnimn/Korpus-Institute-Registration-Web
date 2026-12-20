@@ -1,12 +1,27 @@
 <?php
 session_start();
 
-if (isset($_SESSION['user_id'], $_SESSION['role']) && in_array($_SESSION['role'], ['admin', 'peserta'], true)) {
+if (isset($_SESSION['role']) && in_array($_SESSION['role'], ['panitia', 'peserta'], true)) {
     header("Location: index.php");
     exit;
 }
 
 include 'db.php';
+
+function verify_user_password($input_password, $stored_password) {
+    if ($stored_password === null || $stored_password === '') {
+        return false;
+    }
+    if (password_verify($input_password, $stored_password)) {
+        return true;
+    }
+    return hash_equals((string) $stored_password, (string) $input_password);
+}
+
+$selected_role = $_POST['login_role'] ?? ($_GET['role'] ?? '');
+if (!in_array($selected_role, ['peserta', 'panitia'], true)) {
+    $selected_role = '';
+}
 
 $error = "";
 
@@ -14,26 +29,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password'] ?? '';
 
-    if ($username === '' || $password === '') {
+    if ($selected_role === '') {
+        $error = "Silakan pilih login sebagai Peserta atau Panitia terlebih dahulu.";
+    } elseif ($username === '' || $password === '') {
         $error = "Username dan password wajib diisi.";
     } else {
-        $res = pg_query_params(
-            $conn,
-            "SELECT user_id, username, password, role, peserta_id FROM users WHERE username = $1 LIMIT 1",
-            [$username]
-        );
+        $authenticated = false;
 
-        if ($res && ($user = pg_fetch_assoc($res))) {
-            if (password_verify($password, $user['password']) && in_array($user['role'], ['admin', 'peserta'], true)) {
-                session_regenerate_id(true);
-                $_SESSION['user_id']    = (int) $user['user_id'];
-                $_SESSION['username']   = $user['username'];
-                $_SESSION['role']       = $user['role'];
-                $_SESSION['peserta_id'] = $user['peserta_id'] !== null ? (int) $user['peserta_id'] : null;
-
-                header("Location: index.php");
-                exit;
+        if ($selected_role === 'panitia') {
+            $res_panitia = pg_query_params(
+                $conn,
+                "SELECT Panitia_ID, Nama_Panitia, Username, Password FROM Panitia WHERE Username = $1 LIMIT 1",
+                [$username]
+            );
+            if ($res_panitia && ($panitia = pg_fetch_assoc($res_panitia))) {
+                if (verify_user_password($password, $panitia['password'])) {
+                    session_regenerate_id(true);
+                    $_SESSION['user_id']    = (int) $panitia['panitia_id'];
+                    $_SESSION['panitia_id'] = (int) $panitia['panitia_id'];
+                    $_SESSION['peserta_id'] = null;
+                    $_SESSION['username']   = $panitia['username'];
+                    $_SESSION['nama']       = $panitia['nama_panitia'];
+                    $_SESSION['role']       = 'panitia';
+                    $authenticated = true;
+                }
             }
+        } elseif ($selected_role === 'peserta') {
+            $res_peserta = pg_query_params(
+                $conn,
+                "SELECT Peserta_ID, Nama_Peserta, Username, Password FROM Peserta WHERE Username = $1 LIMIT 1",
+                [$username]
+            );
+            if ($res_peserta && ($peserta = pg_fetch_assoc($res_peserta))) {
+                if (verify_user_password($password, $peserta['password'])) {
+                    session_regenerate_id(true);
+                    $_SESSION['user_id']    = (int) $peserta['peserta_id'];
+                    $_SESSION['peserta_id'] = (int) $peserta['peserta_id'];
+                    $_SESSION['panitia_id'] = null;
+                    $_SESSION['username']   = $peserta['username'];
+                    $_SESSION['nama']       = $peserta['nama_peserta'];
+                    $_SESSION['role']       = 'peserta';
+                    $authenticated = true;
+                }
+            }
+        }
+
+        if ($authenticated) {
+            header("Location: index.php");
+            exit;
         }
         $error = "Username atau password salah.";
     }
@@ -194,6 +237,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
             border-left: 5px solid var(--danger);
             box-shadow: 5px 5px 10px var(--shadow-dark), -5px -5px 10px var(--shadow-light);
         }
+        .register-link-wrap {
+            margin-top: 18px;
+            text-align: center;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+        .register-link {
+            color: var(--primary);
+            font-weight: 700;
+            text-decoration: none;
+        }
+        .register-link:hover { text-decoration: underline; }
+        .role-choice-list {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            margin-top: 8px;
+        }
+        .role-choice-btn {
+            display: block;
+            text-decoration: none;
+            padding: 16px 18px;
+            border-radius: 16px;
+            background: var(--bg);
+            color: var(--text);
+            box-shadow: 6px 6px 12px var(--shadow-dark), -6px -6px 12px var(--shadow-light);
+            transition: transform 0.15s ease, background 0.15s ease;
+        }
+        .role-choice-btn:hover {
+            background: var(--surface-hover);
+            transform: translateY(-2px);
+        }
+        .role-choice-btn strong {
+            display: block;
+            font-size: 15px;
+            margin: 0;
+            color: var(--primary);
+            text-align: center;
+        }
+        .back-role-link {
+            display: inline-block;
+            margin-bottom: 14px;
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-muted);
+            text-decoration: none;
+        }
+        .back-role-link:hover {
+            color: var(--primary);
+            text-decoration: underline;
+        }
     </style>
 </head>
 <body>
@@ -203,22 +297,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
 </div>
 
 <div class="login-card">
-    <h2>Login Korpus Institute</h2>
-    <p class="subtitle">Masuk untuk mengakses sistem pendaftaran & pembayaran.</p>
+    <?php if ($selected_role === ''): ?>
+        <h2>Korpus Institute 2026</h2>
+        <p class="subtitle">Pilih jenis akun untuk masuk ke sistem pendaftaran &amp; pembayaran.</p>
 
-    <?php if (!empty($error)): ?>
-        <div class="alert-error"><b>Gagal:</b> <?= htmlspecialchars($error) ?></div>
+        <div class="role-choice-list">
+            <a href="login.php?role=peserta" class="role-choice-btn">
+                <strong>Login sebagai Peserta</strong>
+            </a>
+            <a href="login.php?role=panitia" class="role-choice-btn">
+                <strong>Login sebagai Panitia</strong>
+            </a>
+        </div>
+    <?php else: ?>
+        <a href="login.php" class="back-role-link">&larr; Kembali pilih peran</a>
+        <h2>Login <?= $selected_role === 'panitia' ? 'Panitia' : 'Peserta' ?></h2>
+        <p class="subtitle">
+            <?= $selected_role === 'panitia'
+                ? 'Masuk dengan akun panitia untuk mengelola data pendaftar.'
+                : 'Masuk dengan akun peserta Anda untuk melihat detail pendaftaran.' ?>
+        </p>
+
+        <?php if (!empty($error)): ?>
+            <div class="alert-error"><b>Gagal:</b> <?= htmlspecialchars($error) ?></div>
+        <?php endif; ?>
+
+        <form method="POST" action="login.php?role=<?= htmlspecialchars($selected_role) ?>" autocomplete="off">
+            <input type="hidden" name="login_role" value="<?= htmlspecialchars($selected_role) ?>">
+
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" placeholder="Masukkan username" value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" autocomplete="off" required autofocus>
+
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" placeholder="Masukkan password" autocomplete="new-password" required>
+
+            <button type="submit" name="login" class="btn-login">Masuk</button>
+        </form>
+
+        <?php if ($selected_role === 'peserta'): ?>
+        <div class="register-link-wrap">
+            Belum memiliki akun?
+            <a href="index.php?mode=daftar" class="register-link">Buat Akun &amp; Daftar Peserta</a>
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
-
-    <form method="POST" action="login.php" autocomplete="off">
-        <label for="username">Username</label>
-        <input type="text" id="username" name="username" placeholder="Masukkan username" value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" autocomplete="off" required autofocus>
-
-        <label for="password">Password</label>
-        <input type="password" id="password" name="password" placeholder="Masukkan password" autocomplete="new-password" required>
-
-        <button type="submit" name="login" class="btn-login">Masuk</button>
-    </form>
 </div>
 
 <script>
